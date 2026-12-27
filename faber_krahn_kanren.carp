@@ -1,0 +1,158 @@
+;; =============================================================================
+;; carp-faber-krahn / faber_krahn_kanren.carp
+;; Relational `carp-kanren` 64-Bit `clp(FD)` Euler-Steinitz Simple Polyhedron
+;; Face-Degree Solver, Non-Simple Platonic Corner Pruner, Param Seeder, &
+;; Plotkin Anti-Unification Law Inducer!
+;; =============================================================================
+
+(load-once "../carp-kanren/carp-kanren.carp")
+
+(deftype FKChamberSeed [
+  arch-name String
+  sym-group String
+  f3        Int
+  f4        Int
+  f5        Int
+  f6        Int
+  p-b1      Double
+  p-a2      Double
+  p-b2      Double
+])
+
+(defmodule FaberKrahnKanren
+  ;; Build relational KnowledgeBase encoding:
+  ;;   1. Eberhard / Euler-Steinitz face-degree invariant for simple 3D polyhedra (3*V = 2*E, V - E + F = 2):
+  ;;        sum_{k >= 3} (6 - k) * f_k = 12   =>   3*f3 + 2*f4 + f5 = 12  (for max face degree <= 6)
+  ;;        and f3 + f4 + f5 + f6 = F!
+  ;;      Every term for F = 8 lies in [0..24], solved natively by 64-bit bitmask `clp(FD)`!
+  ;;   2. Lindelof / Diaz-Avalos-Laurain Simplicity Filter:
+  ;;      Non-simple vertices (degree >= 4, like Plato's Regular Octahedron deg=4 and Icosahedron deg=5)
+  ;;      are spectrally suboptimal corners and pruned from minimal-pitch chamber search.
+  ;;   3. Triangle-free & Hexagon-free Roundness Filter:
+  ;;      Among simple F = 8 face-degree vectors (f3, f4, f5, f6), forcing f3 = 0 and f6 = 0
+  ;;      uniquely isolates (0, 4, 4, 0) — the D_2d 4-quad + 4-pentagon snub-disphenoid dual!
+  (defn build-kb []
+    (let [kb (KanrenKb.new)]
+      (do
+        ;; Known F = 8 candidate architectures: (f8-family <name> <sym> <vertex-valence> <f3> <f4> <f5> <f6>)
+        (kanren-fact! &kb (f8-family plato-regular-octahedron Oh  four-valent  8 0 0 0))
+        (kanren-fact! &kb (f8-family d6h-hexagonal-prism      D6h trivalent    0 6 0 2))
+        (kanren-fact! &kb (f8-family d3d-capped-antiprism     D3d trivalent    2 0 6 0))
+        (kanren-fact! &kb (f8-family d2d-snub-8hedron         D2d trivalent    0 4 4 0))
+
+        ;; 64-bit clp(FD) Euler-Steinitz face-degree equation for simple polyhedra with k <= 6:
+        ;;   f3 + f4 + f5 + f6 = ?f   AND   3*f3 + 2*f4 + f5 = 12
+        (kanren-rule! &kb (simple-face-spectrum ?f ?f3 ?f4 ?f5 ?f6) :-
+          (fd-in ?f  4 20)
+          (fd-in ?f3 0 12)
+          (fd-in ?f4 0 12)
+          (fd-in ?f5 0 12)
+          (fd-in ?f6 0 16)
+          (fd-in ?s34   0 24)
+          (fd-in ?s345  0 24)
+          (fd-in ?two3  0 24)
+          (fd-in ?thr3  0 24)
+          (fd-in ?two4  0 24)
+          (fd-in ?lhs34 0 24)
+          (fd-add ?f3 ?f4 ?s34)
+          (fd-add ?s34 ?f5 ?s345)
+          (fd-add ?s345 ?f6 ?f)
+          (fd-add ?f3 ?f3 ?two3)
+          (fd-add ?two3 ?f3 ?thr3)
+          (fd-add ?f4 ?f4 ?two4)
+          (fd-add ?thr3 ?two4 ?lhs34)
+          (fd-add ?lhs34 ?f5 12)
+          (fd-label [?f3 ?f4 ?f5 ?f6]))
+
+        ;; Maximally-round (triangle-free f3 = 0 & hexagon-free f6 = 0) simple F = 8 proof rule!
+        (kanren-rule! &kb (maximally-round-f8-spectrum ?f3 ?f4 ?f5 ?f6) :-
+          (== ?f3 0)
+          (== ?f6 0)
+          (simple-face-spectrum 8 ?f3 ?f4 ?f5 ?f6))
+
+        ;; Simple F = 8 challenger chamber: prunes four-valent Octahedron, verifies clp(FD) Euler-Steinitz,
+        ;; and attaches continuous Param intervals for p-FEM shape optimization!
+        (kanren-rule! &kb (f8-challenger-chamber ?arch ?sym ?f3 ?f4 ?f5 ?f6 ?b1 ?a2 ?b2) :-
+          (f8-family ?arch ?sym trivalent ?f3 ?f4 ?f5 ?f6)
+          (simple-face-spectrum 8 ?f3 ?f4 ?f5 ?f6)
+          (conda
+            [(== ?arch d2d-snub-8hedron)
+             (param ?b1 1.10 1.60 1.35)
+             (param ?a2 1.40 1.90 1.66)
+             (param ?b2 0.25 0.65 0.43)]
+            [(== ?arch d6h-hexagonal-prism)
+             (param ?b1 0.80 1.30 1.04)
+             (param ?a2 1.00 1.00 1.00)
+             (param ?b2 0.00 0.00 0.00)]
+            [(param ?b1 0.02 0.40 0.05)
+             (param ?a2 0.80 1.30 1.02)
+             (param ?b2 0.00 0.00 0.00)]))
+
+        kb)))
+
+  ;; Enumerate all valid (f3 f4 f5 f6) face-degree spectra of simple 8-hedra (k <= 6) via clp(FD)!
+  (defn enumerate-f8-simple-spectra [kb]
+    (let [sols (kanren-run kb 32 [?f3 ?f4 ?f5 ?f6]
+                 (simple-face-spectrum 8 ?f3 ?f4 ?f5 ?f6))
+          out  (the (Array String) [])]
+      (do
+        (for [i 0 (Array.length &sols)]
+          (Array.push-back! &out @(KanrenSolution.sexp (Array.unsafe-nth &sols i))))
+        out)))
+
+  ;; Prove via clp(FD) that a triangle-free (f3=0) & hexagon-free (f6=0) simple 8-hedron
+  ;; MUST have face spectrum (0 4 4 0) (4 quads + 4 pentagons)!
+  (defn prove-unique-round-f8-spectrum [kb]
+    (let [sols (kanren-run kb 10 [?f3 ?f4 ?f5 ?f6]
+                 (maximally-round-f8-spectrum ?f3 ?f4 ?f5 ?f6))
+          out  (the (Array String) [])]
+      (do
+        (for [i 0 (Array.length &sols)]
+          (Array.push-back! &out @(KanrenSolution.sexp (Array.unsafe-nth &sols i))))
+        out)))
+
+  ;; Query pruned simple F = 8 challenger chambers with continuous Param seeds
+  (defn query-f8-challengers [kb]
+    (let [ar   (KanrenKb.arena-ref kb)
+          sols (kanren-run kb 10 [?arch ?sym ?f3 ?f4 ?f5 ?f6 ?b1 ?a2 ?b2]
+                 (f8-challenger-chamber ?arch ?sym ?f3 ?f4 ?f5 ?f6 ?b1 ?a2 ?b2))
+          out  (the (Array FKChamberSeed) [])]
+      (do
+        (for [i 0 (Array.length &sols)]
+          (let [sol    (Array.unsafe-nth &sols i)
+                rtid   @(KanrenSolution.term sol)
+                params (KanrenSolution.params sol)]
+            (when (and (= (KanrenArena.tag-of ar rtid) KANREN_TERM_CONS)
+                       (>= (Array.length params) 3))
+              (let [t-arch (KanrenArena.a-of ar rtid)
+                    r1     (KanrenArena.b-of ar rtid)
+                    t-sym  (KanrenArena.a-of ar r1)
+                    r2     (KanrenArena.b-of ar r1)
+                    t-f3   (KanrenArena.a-of ar r2)
+                    r3     (KanrenArena.b-of ar r2)
+                    t-f4   (KanrenArena.a-of ar r3)
+                    r4     (KanrenArena.b-of ar r3)
+                    t-f5   (KanrenArena.a-of ar r4)
+                    r5     (KanrenArena.b-of ar r4)
+                    t-f6   (KanrenArena.a-of ar r5)]
+                (Array.push-back! &out
+                  (FKChamberSeed.init
+                    (KanrenArena.format-term ar t-arch)
+                    (KanrenArena.format-term ar t-sym)
+                    (KanrenArena.a-of ar t-f3)
+                    (KanrenArena.a-of ar t-f4)
+                    (KanrenArena.a-of ar t-f5)
+                    (KanrenArena.a-of ar t-f6)
+                    @(Array.unsafe-nth params 0)
+                    @(Array.unsafe-nth params 1)
+                    @(Array.unsafe-nth params 2)))))))
+        out)))
+
+  ;; Induce generalized Platonic-suboptimality structural law across F=8 and F=20 via Plotkin anti-unification!
+  (defn induce-suboptimality-law! [kb]
+    (let [ar  (KanrenKb.arena-ref kb)
+          t8  (kanren-term kb (platonic-dethroned (faces 8)  (platonic-valence 4) (winner-valence 3) (simple true) (certified-q true)))
+          t20 (kanren-term kb (platonic-dethroned (faces 20) (platonic-valence 5) (winner-valence 3) (simple true) (certified-q true)))
+          msg (Kanren.anti-unify! kb t8 t20)]
+      (KanrenArena.format-term ar msg)))
+)

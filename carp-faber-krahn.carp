@@ -1,0 +1,14 @@
+;; =============================================================================
+;; carp-faber-krahn / carp-faber-krahn.carp
+;; Umbrella Loader for 3D Polyhedral Rayleigh-Faber-Krahn Proof Engine:
+;;   - `faber_krahn_engine.carp` : Zero-float Ring-Z exact-Q Rayleigh-Barta
+;;                                 certifier + fast p-FEM solver & optimizer.
+;;   - `faber_krahn_kanren.carp` : 64-bit `clp(FD)` simple face-spectrum engine
+;;                                 & non-simple Platonic corner pruner.
+;;   - `faber_krahn_lean.carp`   : Zero-import, zero-axiom Lean 4 emitter &
+;;                                 live `#print axioms` kernel verifier.
+;; =============================================================================
+
+(load-once "faber_krahn_engine.carp")
+(load-once "faber_krahn_kanren.carp")
+(load-once "faber_krahn_lean.carp")

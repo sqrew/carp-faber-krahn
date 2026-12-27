@@ -1,0 +1,254 @@
+;; =============================================================================
+;; carp-faber-krahn / faber_krahn_engine.carp
+;; Zero-GC Carp Bindings for 3D Polyhedral Dirichlet Rayleigh-Faber-Krahn
+;; p-FEM Discovery, Shape Optimization, & Zero-Float Ring-Z Exact Rational (Q)
+;; Proof Certification (Rayleigh-Ritz Upper Bound + Coxeter-48 Bernstein-Barta
+;; Continuum Lower Bound on Plato's Regular Octahedron).
+;; =============================================================================
+
+(relative-include "faber_krahn_runtime.h")
+
+(use Double)
+
+;; Continuous p-FEM evaluation summary on H-polyhedron { U_i . x <= 1 }
+(deftype FKEval [
+  valid    Bool
+  f-act    Int
+  v-cnt    Int
+  n-tets   Int
+  n-dof    Int
+  volume   Double
+  lam1     Double
+  phi-norm Double   ;; scale-invariant lam1 * Vol^(2/3)
+  phi-cub  Double   ;; rational-form lam1^3 * Vol^2
+])
+
+;; Zero-float Ring-Z exact rational (Q) proof certificate dethroning Plato's Octahedron
+(deftype FKOctProofCert [
+  valid           Bool
+  f-challenger    Int
+  v-challenger    Int
+  e-challenger    Int
+  tets-challenger Int
+  dofs-challenger Int
+  barta-pos-ok    Bool
+  barta-flux-ok   Bool
+  barta-pde-ok    Bool
+  strict-beat-ok  Bool
+  challenger-vol  Double
+  challenger-lam  Double
+  challenger-phi  Double
+  challenger-cub  Double
+  oct-lam-lo      Double
+  oct-phi-lo      Double
+  oct-cub-lo      Double
+  cubed-margin    Double
+])
+
+(defmodule FaberKrahn
+  (deftemplate c-dbl-ptr (Fn [(Ref (Array Double))] (Ptr Double))
+    "double* $NAME(Array* a)"
+    "$DECL { return (double*)a->data; }")
+
+  (deftemplate c-int-ptr (Fn [(Ref (Array Int))] (Ptr Int))
+    "int* $NAME(Array* a)"
+    "$DECL { return (int*)a->data; }")
+
+  (deftemplate c-long-ptr (Fn [(Ref (Array Long))] (Ptr Long))
+    "int64_t* $NAME(Array* a)"
+    "$DECL { return (int64_t*)a->data; }")
+
+  (deftemplate c-eval-pfem (Fn [Int (Ptr Double) Int (Ptr Int) (Ptr Double)] Int)
+    "int $NAME(int F, double* u_flat, int deg_p, int* out_i, double* out_d)"
+    "$DECL { return fk_eval_pfem_c(F, u_flat, deg_p, out_i, out_d); }")
+
+  (deftemplate c-opt-d2d8 (Fn [Double Double Double Int (Ptr Double)] Int)
+    "int $NAME(double b1, double a2, double b2, int deg_p, double* out_par4)"
+    "$DECL { return fk_optimize_d2d8_c(b1, a2, b2, deg_p, out_par4); }")
+
+  (deftemplate c-certify-oct-suboptimal (Fn [(Ptr Int) Int (Ptr Int) (Ptr Long) Int Int (Ptr Int) (Ptr Double)] Int)
+    "int $NAME(int* a_flat, int scale_d, int* u_fem55, int64_t* w_barta204, int lam_oct_num, int lam_oct_den, int* out_i, double* out_d)"
+    "$DECL { return fk_certify_octahedron_suboptimal_c(a_flat, scale_d, u_fem55, w_barta204, lam_oct_num, lam_oct_den, out_i, out_d); }")
+
+  (deftemplate c-witness-d2d8-scale (Fn [] Int)
+    "int $NAME(void)"
+    "$DECL { return FK_WITNESS_D2D8_D; }")
+
+  (deftemplate c-copy-witness-d2d8-planes (Fn [(Ptr Int)] ())
+    "void $NAME(int* dst)"
+    "$DECL { memcpy(dst, FK_WITNESS_D2D8_A, 8 * 3 * sizeof(int)); }")
+
+  (deftemplate c-copy-witness-d2d8-ufem (Fn [(Ptr Int)] ())
+    "void $NAME(int* dst)"
+    "$DECL { memcpy(dst, FK_WITNESS_D2D8_UFEM55, 55 * sizeof(int)); }")
+
+  (deftemplate c-copy-witness-oct-barta (Fn [(Ptr Long)] ())
+    "void $NAME(int64_t* dst)"
+    "$DECL { memcpy(dst, FK_WITNESS_OCT_BARTA204, 204 * sizeof(int64_t)); }")
+
+  (deftemplate c-char-buf-ptr (Fn [(Ref (Array Char))] (Ptr CChar))
+    "char* $NAME(Array* a)"
+    "$DECL { return (char*)a->data; }")
+
+  (deftemplate c-fmt-lean-mesh-defs (Fn [(Ptr Int) Int (Ptr CChar) Int] Int)
+    "int $NAME(int* a_flat, int scale_d, char* out_buf, int cap)"
+    "$DECL { return fk_format_lean_mesh_defs_c(a_flat, scale_d, out_buf, cap); }")
+
+  ;; Evaluate H-polyhedron { U_i . x <= 1 } (`u-dual` has length `3 * F`) with degree-`deg-p` p-FEM
+  (defn eval-pfem [u-dual deg-p]
+    (let [f  (/ (Array.length u-dual) 3)
+          oi (Array.replicate 6 &0)
+          od (Array.replicate 6 &0.0)
+          ok (c-eval-pfem f (c-dbl-ptr u-dual) deg-p (c-int-ptr &oi) (c-dbl-ptr &od))]
+      (FKEval.init
+        (> ok 0)
+        @(Array.unsafe-nth &oi 0)
+        @(Array.unsafe-nth &oi 1)
+        @(Array.unsafe-nth &oi 2)
+        @(Array.unsafe-nth &oi 3)
+        @(Array.unsafe-nth &od 0)
+        @(Array.unsafe-nth &od 1)
+        @(Array.unsafe-nth &od 2)
+        @(Array.unsafe-nth &od 3))))
+
+  ;; Canonical Cube [-1, 1]^3 (F = 6, exact 3*pi^2 = 29.6088132033)
+  (defn make-cube []
+    [ 1.0  0.0  0.0
+     -1.0  0.0  0.0
+      0.0  1.0  0.0
+      0.0 -1.0  0.0
+      0.0  0.0  1.0
+      0.0  0.0 -1.0])
+
+  ;; Plato's Regular Octahedron { |x| + |y| + |z| <= 1 } (F = 8, V = 6, Vol = 4/3)
+  (defn make-octahedron []
+    [ 1.0  1.0  1.0
+      1.0  1.0 -1.0
+      1.0 -1.0  1.0
+      1.0 -1.0 -1.0
+     -1.0  1.0  1.0
+     -1.0  1.0 -1.0
+     -1.0 -1.0  1.0
+     -1.0 -1.0 -1.0])
+
+  ;; Regular D_6h Hexagonal Prism (F = 8, V = 12) with cap reciprocal height `hz`
+  (defn make-hex-prism [hz]
+    (let [out (the (Array Double) [])]
+      (do
+        (for [k 0 6]
+          (let [ang (* (Double.from-int k) (/ Double.pi 3.0))]
+            (do
+              (Array.push-back! &out (Double.cos ang))
+              (Array.push-back! &out (Double.sin ang))
+              (Array.push-back! &out 0.0))))
+        (Array.push-back! &out 0.0) (Array.push-back! &out 0.0) (Array.push-back! &out hz)
+        (Array.push-back! &out 0.0) (Array.push-back! &out 0.0) (Array.push-back! &out (- 0.0 hz))
+        out)))
+
+  ;; D_2d Simple 8-Hedron (4 pentagons + 4 quadrilaterals, V = 12, E = 18)
+  (defn make-d2d-8hedron [a1 b1 a2 b2]
+    [ a1       0.0       b1
+     (- 0.0 a1) 0.0      b1
+      0.0      a1       (- 0.0 b1)
+      0.0     (- 0.0 a1) (- 0.0 b1)
+      a2       0.0      (- 0.0 b2)
+     (- 0.0 a2) 0.0     (- 0.0 b2)
+      0.0      a2        b2
+      0.0     (- 0.0 a2) b2])
+
+  ;; Optimize D_2d 8-hedron parameters (b1, a2, b2) at `a1 = 1.0` using p-FEM degree `deg-p`
+  (defn optimize-d2d-8hedron [b1-init a2-init b2-init deg-p]
+    (let [par4 (Array.replicate 4 &0.0)
+          ok   (c-opt-d2d8 b1-init a2-init b2-init deg-p (c-dbl-ptr &par4))]
+      (if (> ok 0)
+        (make-d2d-8hedron 1.0
+          @(Array.unsafe-nth &par4 0)
+          @(Array.unsafe-nth &par4 1)
+          @(Array.unsafe-nth &par4 2))
+        (make-d2d-8hedron 1.0 b1-init a2-init b2-init))))
+
+  ;; Accessors for embedded exact-integer proof witnesses
+  (defn witness-d2d8-scale []
+    (c-witness-d2d8-scale))
+
+  (defn witness-d2d8-planes []
+    (let [arr (Array.replicate 24 &0)]
+      (do
+        (c-copy-witness-d2d8-planes (c-int-ptr &arr))
+        arr)))
+
+  (defn witness-d2d8-ufem55 []
+    (let [arr (Array.replicate 55 &0)]
+      (do
+        (c-copy-witness-d2d8-ufem (c-int-ptr &arr))
+        arr)))
+
+  (defn witness-oct-barta204 []
+    (let [arr (Array.replicate 204 &0l)]
+      (do
+        (c-copy-witness-oct-barta (c-long-ptr &arr))
+        arr)))
+
+  (defn format-lean-mesh-defs [a-planes scale-d]
+    (let [cap 32768
+          buf (Array.replicate cap &(Char.from-int 0))
+          ptr (c-char-buf-ptr &buf)
+          ok  (if (= (Array.length a-planes) 24)
+                (c-fmt-lean-mesh-defs (c-int-ptr a-planes) scale-d ptr cap)
+                0)]
+      (if (> ok 0)
+        (String.from-cstr ptr)
+        @"")))
+
+  ;; Run 100% Zero-Float Ring-Z Exact Rational (Q) Proof Certifier dethroning Plato's Octahedron!
+  (defn certify-octahedron-suboptimal [a-planes scale-d u-fem55 w-barta204 lam-oct-num lam-oct-den]
+    (let [oi (Array.replicate 12 &0)
+          od (Array.replicate 10 &0.0)
+          ok (if (and (= (Array.length a-planes) 24)
+                      (and (= (Array.length u-fem55) 55)
+                           (= (Array.length w-barta204) 204)))
+               (c-certify-oct-suboptimal
+                 (c-int-ptr a-planes) scale-d (c-int-ptr u-fem55) (c-long-ptr w-barta204)
+                 lam-oct-num lam-oct-den (c-int-ptr &oi) (c-dbl-ptr &od))
+               0)]
+      (FKOctProofCert.init
+        (> ok 0)
+        @(Array.unsafe-nth &oi 0)
+        @(Array.unsafe-nth &oi 1)
+        @(Array.unsafe-nth &oi 2)
+        @(Array.unsafe-nth &oi 3)
+        @(Array.unsafe-nth &oi 4)
+        (> @(Array.unsafe-nth &oi 5) 0)
+        (> @(Array.unsafe-nth &oi 6) 0)
+        (> @(Array.unsafe-nth &oi 7) 0)
+        (> @(Array.unsafe-nth &oi 8) 0)
+        @(Array.unsafe-nth &od 0)
+        @(Array.unsafe-nth &od 1)
+        @(Array.unsafe-nth &od 2)
+        @(Array.unsafe-nth &od 3)
+        @(Array.unsafe-nth &od 4)
+        @(Array.unsafe-nth &od 5)
+        @(Array.unsafe-nth &od 6)
+        @(Array.unsafe-nth &od 7))))
+
+  (defn certify-embedded-octahedron-proof []
+    (let [ap (witness-d2d8-planes)
+          sd (witness-d2d8-scale)
+          uf (witness-d2d8-ufem55)
+          wb (witness-oct-barta204)]
+      (certify-octahedron-suboptimal &ap sd &uf &wb 587 25)))
+
+  (defn format-proof-cert [cert]
+    (fmt "[Exact-Q Ring-Z Proof | valid=%s] Challenger P_8* (F=%d V=%d E=%d Tets=%d DOFs=%d): Phi <= %.6f (lam^3*Vol^2 <= %.4f) < %.4f <= lam^3*Vol^2 (Phi >= %.6f) Plato Octahedron [Margin = +%.4f!]"
+         (if @(FKOctProofCert.valid cert) "true" "false")
+         @(FKOctProofCert.f-challenger cert)
+         @(FKOctProofCert.v-challenger cert)
+         @(FKOctProofCert.e-challenger cert)
+         @(FKOctProofCert.tets-challenger cert)
+         @(FKOctProofCert.dofs-challenger cert)
+         @(FKOctProofCert.challenger-phi cert)
+         @(FKOctProofCert.challenger-cub cert)
+         @(FKOctProofCert.oct-cub-lo cert)
+         @(FKOctProofCert.oct-phi-lo cert)
+         @(FKOctProofCert.cubed-margin cert)))
+)
