@@ -194,6 +194,46 @@ def checkFaceCycles20 (incT : BTree (Nat × Nat × Nat)) : List (Nat × List Nat
       checkCycleAdj incT f first first tail &&
       checkFaceCycles20 incT rest (f + 1) (degAcc + len) f5' f6'
 
+def checkDistinctNats (nMax : Nat) : List Nat → Bool
+  | [] => true
+  | x :: rest =>
+    Nat.blt x nMax && rest.all (fun y => !(Nat.beq x y)) && checkDistinctNats nMax rest
+
+def checkDistinctIV3 : List IV3 → Bool
+  | [] => true
+  | p :: rest =>
+    rest.all (fun q => !(ivEq p q)) && checkDistinctIV3 rest
+
+def checkDistinctKeys : List Nat → Bool
+  | [] => true
+  | k :: rest =>
+    rest.all (fun q => !(Nat.beq k q)) && checkDistinctKeys rest
+
+def cycleHalfEdges (first : Nat) : Nat → List Nat → List (Nat × Nat)
+  | prev, [] => [(prev, first)]
+  | prev, nxt :: rest => (prev, nxt) :: cycleHalfEdges first nxt rest
+
+def allHalfEdges : List (Nat × List Nat) → List (Nat × Nat)
+  | [] => []
+  | (_, cyc) :: rest =>
+    match cyc with
+    | [] => []
+    | first :: tail => cycleHalfEdges first first tail ++ allHalfEdges rest
+
+def hasHalfEdge (u v : Nat) : List (Nat × Nat) → Bool
+  | [] => false
+  | (a, b) :: rest => (Nat.beq u a && Nat.beq v b) || hasHalfEdge u v rest
+
+def checkNoDupHalfEdges : List (Nat × Nat) → Bool
+  | [] => true
+  | (u, v) :: rest => !(hasHalfEdge u v rest) && checkNoDupHalfEdges rest
+
+def checkClosedManifold (vMax : Nat) (cycles : List (Nat × List Nat)) : Bool :=
+  let cycDistinct := cycles.all (fun (_, cyc) => checkDistinctNats vMax cyc)
+  let edges := allHalfEdges cycles
+  cycDistinct && checkNoDupHalfEdges edges &&
+  edges.all (fun (u, v) => hasHalfEdge v u edges)
+
 def locInt10 : List (Nat × Nat × Nat × Nat × Int) := [
   (1, 0, 0, 2, 3), (1, 0, 1, 1, 6), (1, 0, 2, 0, 3),
   (1, 1, 0, 1, 6), (1, 1, 1, 0, 6), (1, 2, 0, 0, 3),
@@ -547,6 +587,20 @@ def verifyIcosahedronBartaZP (wList : List Int) (pts372 : List (Nat × Nat × Na
         let dirM1 : ZPV3 := ((1, 0),  (-1, 1), (0, -1))
         let dirM2 : ZPV3 := ((-1, 1), (0, -1), (1, 0))
         let dirM3 : ZPV3 := ((-1,-1), (0, 1),  (-1, 0))
+        let nOut  : ZPV3 := ((1, 0),  (1, 0),  (1, 0))
+        let chkMG (dir p0 p1 p2 pOpp : ZPV3) : Bool :=
+          zpEqB (zpvDot dir (zpvSub p1 p0)) zpZero &&
+          zpEqB (zpvDot dir (zpvSub p2 p0)) zpZero &&
+          zpPosB (zpNeg (zpvDot dir (zpvSub pOpp p0)))
+        let mirGeomOk :=
+          chkMG dirM1 v0 pF pE pV && chkMG dirM1 pF pE vE vV && chkMG dirM1 pF vF vE vV &&
+          chkMG dirM2 v0 pF pV pE && chkMG dirM2 pF pV vV pE && chkMG dirM2 pF vF vV vE &&
+          chkMG dirM3 v0 pE pV pF && chkMG dirM3 pE pV vV pF && chkMG dirM3 pE vE vV pF &&
+          zpEqB (zpvDot nOut vF) (24, 24) &&
+          zpEqB (zpvDot nOut vE) (24, 24) &&
+          zpEqB (zpvDot nOut vV) (24, 24) &&
+          checkDistinctKeys (pts372.map (fun (b0, b1, b2) => b0 * 1024 + b1 * 32 + b2))
+
         let l3_6 := genList3 6
         let mirOk :=
           checkMirror7ZP l3_6 g00 g01 g02 g03 b0T dirM1 0 1 2 &&
@@ -572,7 +626,7 @@ def verifyIcosahedronBartaZP (wList : List Int) (pts372 : List (Nat × Nat × Na
           checkShared7ZP l3_6 g20 g21 g22 g23 b2T 36 nS2 0 2 3 g30 g31 g32 g33 b3T 48 (zpvScale (-1) nS2) 0 2 3
 
         let l5 := genList4 5
-        mirOk && sharedOk &&
+        mirGeomOk && mirOk && sharedOk &&
         checkTetVolume10ZP l5 g00 g01 g02 g03 b0T 81 lamNum lamDen &&
         checkTetVolume10ZP l5 g10 g11 g12 g13 b1T 27 lamNum lamDen &&
         checkTetVolume10ZP l5 g20 g21 g22 g23 b2T 36 lamNum lamDen &&
@@ -930,8 +984,10 @@ def verifyFullIcosahedronRefutation : Bool :=
   let uT      := mkBTree 9 c36UFem175
   if !(Nat.beq c36Planes.length 20) || !(Nat.beq c36Verts36.length 36) ||
      !(Nat.beq c36DofPts175.length 175) || !(Nat.beq c36UFem175.length 175) ||
-     !(checkVert36 planesT c36Scale c36Verts36) ||
-     !(checkFaceCycles20 incT c36Cycles20 0 0 0 0) then false
+     !(intPosB c36Scale) || !(checkVert36 planesT c36Scale c36Verts36) ||
+     !(checkFaceCycles20 incT c36Cycles20 0 0 0 0) ||
+     !(checkClosedManifold 36 c36Cycles20) ||
+     !(checkDistinctIV3 c36DofPts175) then false
   else
     match evalAllTets vertsT dofPtsT uT 175 c36LcmDet (flattenCycleTets c36Cycles20) c36Tets68 with
     | none => false

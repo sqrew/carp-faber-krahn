@@ -151,6 +151,45 @@ def checkFaceCycles (incT : BTree (Nat × Nat × Nat)) : List (Nat × List Nat) 
       checkCycleAdj incT f first first tail &&
       checkFaceCycles incT rest (f + 1) (degAcc + cyc.length)
 
+def checkDistinctNats (nMax : Nat) : List Nat → Bool
+  | [] => true
+  | x :: rest =>
+    Nat.blt x nMax && rest.all (fun y => !(Nat.beq x y)) && checkDistinctNats nMax rest
+
+def checkDistinctIV3 : List IV3 → Bool
+  | [] => true
+  | p :: rest =>
+    rest.all (fun q => !(ivEq p q)) && checkDistinctIV3 rest
+
+def cycleHalfEdges (first : Nat) : Nat → List Nat → List (Nat × Nat)
+  | prev, [] => [(prev, first)]
+  | prev, nxt :: rest => (prev, nxt) :: cycleHalfEdges first nxt rest
+
+def allHalfEdges : List (Nat × List Nat) → List (Nat × Nat)
+  | [] => []
+  | (_, cyc) :: rest =>
+    match cyc with
+    | [] => []
+    | first :: tail => cycleHalfEdges first first tail ++ allHalfEdges rest
+
+def hasHalfEdge (u v : Nat) : List (Nat × Nat) → Bool
+  | [] => false
+  | (a, b) :: rest => (Nat.beq u a && Nat.beq v b) || hasHalfEdge u v rest
+
+def checkNoDupHalfEdges : List (Nat × Nat) → Bool
+  | [] => true
+  | (u, v) :: rest => !(hasHalfEdge u v rest) && checkNoDupHalfEdges rest
+
+-- Self-certifies closed orientable polyhedral 2-sphere boundary:
+--   1. Every face cycle has pairwise-distinct vertices < vMax;
+--   2. No directed half-edge (u, v) is repeated;
+--   3. Every directed half-edge (u, v) cancels 1-to-1 with its opposite (v, u)!
+def checkClosedManifold (vMax : Nat) (cycles : List (Nat × List Nat)) : Bool :=
+  let cycDistinct := cycles.all (fun (_, cyc) => checkDistinctNats vMax cyc)
+  let edges := allHalfEdges cycles
+  cycDistinct && checkNoDupHalfEdges edges &&
+  edges.all (fun (u, v) => hasHalfEdge v u edges)
+
 def locInt10 : List (Nat × Nat × Nat × Nat × Int) := [
   (1, 0, 0, 2, 3), (1, 0, 1, 1, 6), (1, 0, 2, 0, 3),
   (1, 1, 0, 1, 6), (1, 1, 1, 0, 6), (1, 2, 0, 0, 3),
@@ -427,6 +466,21 @@ def verifyOctahedronBartaList (wList : List Int) (lamNum lamDen : Int) : Bool :=
     let nA  := if intGtB (ivDot nA0 (ivSub v0 v1)) 0 then ivScale (-1) nA0 else nA0
     let nB  := ivScale (-1) nA
 
+    let mirGeomOk :=
+      let chk (dir p0 p1 p2 pOpp : IV3) : Bool :=
+        intEqB (ivDot dir (ivSub p1 p0)) 0 &&
+        intEqB (ivDot dir (ivSub p2 p0)) 0 &&
+        intLtB (ivDot dir (ivSub pOpp p0)) 0
+      chk (0, 1, -1) v0 vm v3 v1 &&
+      chk (1, -1, 0) v0 v1 v3 vm &&
+      chk (-1, 0, 0) v0 v1 vm v3 &&
+      chk (0, 1, -1) v2 vm v3 v1 &&
+      chk (-1, 0, 0) v2 v1 vm v3 &&
+      intEqB (ivDot (1, 1, 1) v1) 24 &&
+      intEqB (ivDot (1, 1, 1) v2) 24 &&
+      intEqB (ivDot (1, 1, 1) v3) 24 &&
+      intEqB (3 * 48 * (dA + dB)) (4 * 6 * 24 * 24 * 24)
+
     let mirOk :=
       checkMirror7 gA0 gA1 gA2 gA3 bAT (0, 1, -1) 0 2 3 &&
       checkMirror7 gA0 gA1 gA2 gA3 bAT (1, -1, 0) 0 1 3 &&
@@ -445,7 +499,7 @@ def verifyOctahedronBartaList (wList : List Int) (lamNum lamDen : Int) : Bool :=
       let sB_f := dB0 * getBTree 0 bBT i0 + dB1 * getBTree 0 bBT i1 + dB2 * getBTree 0 bBT i2 + dB3 * getBTree 0 bBT i3
       intGeB (dB * sA_f + dA * sB_f) 0
     )
-    intPosB dA && intPosB dB && mirOk && sharedOk &&
+    intPosB dA && intPosB dB && mirGeomOk && mirOk && sharedOk &&
     checkTetVolume10 gA0 gA1 gA2 gA3 bAList dA lamNum lamDen &&
     checkTetVolume10 gB0 gB1 gB2 gB3 bBList dB lamNum lamDen
 
@@ -569,8 +623,10 @@ def verifyFullRefutation : Bool :=
   let uT      := mkBTree 7 d2d8UFem55
   if !(Nat.beq d2d8Planes.length 8) || !(Nat.beq d2d8Verts12.length 12) ||
      !(Nat.beq d2d8DofPts55.length 55) || !(Nat.beq d2d8UFem55.length 55) ||
-     !(checkVert12 planesT d2d8Scale d2d8Verts12) ||
-     !(checkFaceCycles incT d2d8Cycles8 0 0) then false
+     !(intPosB d2d8Scale) || !(checkVert12 planesT d2d8Scale d2d8Verts12) ||
+     !(checkFaceCycles incT d2d8Cycles8 0 0) ||
+     !(checkClosedManifold 12 d2d8Cycles8) ||
+     !(checkDistinctIV3 d2d8DofPts55) then false
   else
     match evalAllTets vertsT dofPtsT uT d2d8LcmDet (flattenCycleTets d2d8Cycles8) d2d8Tets20 with
     | none => false

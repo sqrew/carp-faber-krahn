@@ -150,6 +150,20 @@
     "int $NAME(int* a_flat, int scale_d, char* out_buf, int cap)"
     "$DECL { return fk_format_lean_f20_defs_c(a_flat, scale_d, out_buf, cap); }")
 
+  (deftemplate c-repo-subpath (Fn [(Ptr CChar) (Ptr CChar) Int] Int)
+    "int $NAME(char* rel, char* out_buf, int cap)"
+    "$DECL { return fk_repo_subpath_c(rel, out_buf, cap); }")
+
+  ;; Resolve a relative path inside the carp-faber-krahn repository portably (zero hardcoded paths)
+  (defn repo-path [rel]
+    (let [cap 2048
+          buf (Array.replicate cap &(Char.from-int 0))
+          ptr (c-char-buf-ptr &buf)
+          ok  (c-repo-subpath (String.cstr rel) ptr cap)]
+      (if (> ok 0)
+        (String.from-cstr ptr)
+        @rel)))
+
   ;; Evaluate H-polyhedron { U_i . x <= 1 } (`u-dual` has length `3 * F`) with degree-`deg-p` p-FEM
   (defn eval-pfem [u-dual deg-p]
     (let [f  (/ (Array.length u-dual) 3)

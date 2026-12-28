@@ -184,7 +184,7 @@ static inline int64_t fk_beta9_int(int a0, int a1, int a2, int a3) {
  *     Tet A = (v0, v1, vm, v3): det = -1/8
  *       gA[0] = (  0, -2,  0 )   -- wait: let's compute 3 * g_q in exact integer cross products!
  *   Better yet, compute exact scaled integer gradients directly via 24 * v_k and exact integer det! */
-static int fk_verify_octahedron_barta_int(
+static inline int fk_verify_octahedron_barta_int(
     const int64_t* W204, int64_t lam_num, int64_t lam_den,
     int* out_pos_ok, int* out_flux_ok, int* out_pde_ok
 ) {
@@ -416,7 +416,7 @@ static int fk_verify_octahedron_barta_int(
 /* Complete Zero-Float Ring-Z Exact-Q Certifier proving:
  *   lam1(P_8^*)^3 * |P_8^*|^2 < lam1(Octahedron)^3 * |Octahedron|^2!
  * (Uses floating-point ONLY at the very end to populate human-readable diagnostic `out_d`!) */
-static int fk_certify_octahedron_suboptimal_c(
+static inline int fk_certify_octahedron_suboptimal_c(
     const int* a_flat, int scale_d, const int* u_fem55,
     const int64_t* w_barta204, int lam_oct_num, int lam_oct_den,
     int* out_i, double* out_d
@@ -710,13 +710,32 @@ static int fk_certify_octahedron_suboptimal_c(
     return strict_beat;
 }
 
-static int fk_append_str(char* buf, int cap, int pos, const char* s) {
+static inline int fk_append_str(char* buf, int cap, int pos, const char* s) {
     if (pos >= cap - 1) return pos;
     int n = snprintf(buf + pos, (size_t)(cap - pos), "%s", s);
     return (n > 0 && pos + n < cap) ? (pos + n) : pos;
 }
 
-static int fk_append_li(char* buf, int cap, int pos, int64_t v) {
+/* Portable repo-root relative path resolver via compile-time __FILE__ (zero hardcoded user paths) */
+static inline int fk_repo_subpath_c(const char* rel_path, char* out_buf, int cap) {
+    if (!rel_path || !out_buf || cap < 64) return 0;
+    const char* f = __FILE__;
+    const char* slash = strrchr(f, '/');
+    const char* bslash = strrchr(f, '\\');
+    if (bslash && (!slash || bslash > slash)) slash = bslash;
+    if (!slash) {
+        int n = snprintf(out_buf, (size_t)cap, "%s", rel_path);
+        return (n > 0 && n < cap) ? 1 : 0;
+    }
+    size_t dlen = (size_t)(slash - f);
+    if (dlen + strlen(rel_path) + 2 >= (size_t)cap) return 0;
+    memcpy(out_buf, f, dlen);
+    out_buf[dlen] = '/';
+    strcpy(out_buf + dlen + 1, rel_path);
+    return 1;
+}
+
+static inline int fk_append_li(char* buf, int cap, int pos, int64_t v) {
     if (pos >= cap - 32) return pos;
     int n = (v < 0)
         ? snprintf(buf + pos, (size_t)(cap - pos), "(%lld)", (long long)v)
@@ -724,7 +743,7 @@ static int fk_append_li(char* buf, int cap, int pos, int64_t v) {
     return (n > 0 && pos + n < cap) ? (pos + n) : pos;
 }
 
-static int fk_append_iv3(char* buf, int cap, int pos, FKIV3 p) {
+static inline int fk_append_iv3(char* buf, int cap, int pos, FKIV3 p) {
     pos = fk_append_str(buf, cap, pos, "(");
     pos = fk_append_li(buf, cap, pos, p.x);
     pos = fk_append_str(buf, cap, pos, ", ");
@@ -736,7 +755,7 @@ static int fk_append_iv3(char* buf, int cap, int pos, FKIV3 p) {
 }
 
 /* Format zero-division Lean 4 structural mesh & p=3 lattice witnesses for { A_i . x <= scale_d } */
-static int fk_format_lean_mesh_defs_c(const int* a_flat, int scale_d, char* out_buf, int cap) {
+static inline int fk_format_lean_mesh_defs_c(const int* a_flat, int scale_d, char* out_buf, int cap) {
     if (!a_flat || !out_buf || cap < 4096 || scale_d <= 0) return 0;
     out_buf[0] = '\0';
     const int F = 8;
@@ -930,7 +949,7 @@ static int fk_format_lean_mesh_defs_c(const int* a_flat, int scale_d, char* out_
     return (pos < cap - 16) ? 1 : 0;
 }
 
-static int fk_append_u128(char* buf, int cap, int pos, unsigned __int128 v) {
+static inline int fk_append_u128(char* buf, int cap, int pos, unsigned __int128 v) {
     if (pos >= cap - 48) return pos;
     if (v == 0) return fk_append_str(buf, cap, pos, "0");
     char rev[48];
@@ -1013,7 +1032,7 @@ static inline FKZPhi fkzpv_det(FKZPV3 u, FKZPV3 v, FKZPV3 w) {
 }
 
 /* Deterministic 372-node C^0 degree-7 lattice stitcher on the 4-Tet Coxeter-120 collar */
-static int fk_build_ico_collar4_map(int pts372[372][3], int tet_map[4][120]) {
+static inline int fk_build_ico_collar4_map(int pts372[372][3], int tet_map[4][120]) {
     static const int bary4[7][3] = {
         {0, 0, 0}, {4, 0, 0}, {0, 4, 0}, {0, 0, 4},
         {3, 0, 0}, {0, 3, 0}, {0, 0, 3}
@@ -1054,7 +1073,7 @@ static int fk_build_ico_collar4_map(int pts372[372][3], int tet_map[4][120]) {
 
 /* Verify 4-Tet Coxeter-120 (tau = 3/4, S = 24, N = 7 -> D = 10) Bernstein-Picone-Barta
  * Lower Bound on Plato's Regular Icosahedron in 100% Zero-Float Z[phi]! */
-static int fk_verify_icosahedron_barta_zphi(
+static inline int fk_verify_icosahedron_barta_zphi(
     const int64_t* W372,
     int64_t lam_num,
     int64_t lam_den,
@@ -1260,7 +1279,7 @@ static int fk_verify_icosahedron_barta_zphi(
 
 /* Complete Zero-Float Ring-Z & Ring-Z[phi] Certifier proving:
  *   lam1(P_20^*)^3 * |P_20^*|^2 < lam1(Icosahedron)^3 * |Icosahedron|^2! */
-static int fk_certify_icosahedron_suboptimal_c(
+static inline int fk_certify_icosahedron_suboptimal_c(
     const int* a_flat,
     int scale_d,
     int q_unit,
@@ -1580,7 +1599,7 @@ static int fk_certify_icosahedron_suboptimal_c(
 }
 
 /* Format zero-division Lean 4 structural mesh, p=3 lattice & collar4 maps for F = 20 */
-static int fk_format_lean_f20_defs_c(const int* a_flat, int scale_d, char* out_buf, int cap) {
+static inline int fk_format_lean_f20_defs_c(const int* a_flat, int scale_d, char* out_buf, int cap) {
     if (!a_flat || !out_buf || cap < 32768 || scale_d <= 0) return 0;
     out_buf[0] = '\0';
     const int F = 20;
@@ -1845,7 +1864,7 @@ static inline double fk_tet_beta_d(int a0, int a1, int a2, int a3) {
            fk_fact_d(a0 + a1 + a2 + a3 + 3);
 }
 
-static int fk_build_poly_mesh(int F, const FKV3* U, FKPolyMesh* pm) {
+static inline int fk_build_poly_mesh(int F, const FKV3* U, FKPolyMesh* pm) {
     memset(pm, 0, sizeof(*pm));
     if (F < 4 || F > FK_MAX_F) return 0;
     FKV3 f_verts[FK_MAX_F][24];
@@ -1938,7 +1957,7 @@ static int fk_build_poly_mesh(int F, const FKV3* U, FKPolyMesh* pm) {
     return (nt >= 4 && vol_tot > 1e-12) ? 1 : 0;
 }
 
-static int fk_eval_pfem_c(int F, const double* u_flat, int p, int* out_i, double* out_d) {
+static inline int fk_eval_pfem_c(int F, const double* u_flat, int p, int* out_i, double* out_d) {
     memset(out_i, 0, 6 * sizeof(int));
     memset(out_d, 0, 6 * sizeof(double));
     if (F < 4 || F > FK_MAX_F || p < 1 || p > 6) return 0;
@@ -2088,7 +2107,7 @@ static int fk_eval_pfem_c(int F, const double* u_flat, int p, int* out_i, double
     return 1;
 }
 
-static void fk_fill_d2d8_flat(double a1, double b1, double a2, double b2, double* u_flat) {
+static inline void fk_fill_d2d8_flat(double a1, double b1, double a2, double b2, double* u_flat) {
     double tmp[24] = {
          a1, 0.0,  b1,   -a1, 0.0,  b1,
         0.0,  a1, -b1,   0.0, -a1, -b1,
@@ -2098,7 +2117,7 @@ static void fk_fill_d2d8_flat(double a1, double b1, double a2, double b2, double
     memcpy(u_flat, tmp, sizeof(tmp));
 }
 
-static int fk_optimize_d2d8_c(double b1, double a2, double b2, int deg_p, double* out_par4) {
+static inline int fk_optimize_d2d8_c(double b1, double a2, double b2, int deg_p, double* out_par4) {
     int oi[6]; double od[6], u24[24];
     fk_fill_d2d8_flat(1.0, b1, a2, b2, u24);
     if (!fk_eval_pfem_c(8, u24, deg_p, oi, od) || oi[0] != 8 || oi[1] != 12) return 0;
@@ -2125,7 +2144,7 @@ static int fk_optimize_d2d8_c(double b1, double a2, double b2, int deg_p, double
     return 1;
 }
 
-static void fk_fill_d2h_c36_flat(
+static inline void fk_fill_d2h_c36_flat(
     double hz, double rx, double ax, double ay,
     double ry, double z1, double bx, double by, double z2,
     double* u_flat
@@ -2150,7 +2169,7 @@ static void fk_fill_d2h_c36_flat(
             }
 }
 
-static int fk_optimize_c36_c(double hz0, double r_sh0, double z_sh0, int deg_p, double* out_u60) {
+static inline int fk_optimize_c36_c(double hz0, double r_sh0, double z_sh0, int deg_p, double* out_u60) {
     const double s3_2 = sqrt(3.0) * 0.5;
     double pars[8] = {hz0, 0.5, s3_2, r_sh0, z_sh0, r_sh0 * s3_2, r_sh0 * 0.5, z_sh0};
     int oi[6]; double od[6], u60[60];

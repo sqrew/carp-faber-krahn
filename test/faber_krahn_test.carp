@@ -131,9 +131,9 @@
                         "4-Tet Coxeter-120 Z[phi] Barta lower bound beats C_36 p=3 Rayleigh upper bound by > +8 cubed units"))))
 
       ;; 4. Live Zero-Import, Zero-Axiom Lean 4 Formal Proof Verification (F=8 AND F=20)!
-      (let [oct-path @"/home/sqrew/Desktop/carp-faber-krahn/lean/OctahedronSuboptimal.lean"
+      (let [oct-path (FaberKrahn.repo-path "lean/OctahedronSuboptimal.lean")
             oct-res  (FaberKrahnLean.emit-and-verify-octahedron-proof! &oct-path)
-            ico-path @"/home/sqrew/Desktop/carp-faber-krahn/lean/IcosahedronSuboptimal.lean"
+            ico-path (FaberKrahn.repo-path "lean/IcosahedronSuboptimal.lean")
             ico-res  (FaberKrahnLean.emit-and-verify-icosahedron-proof! &ico-path)]
         (do
           (set! state (assert-true &state

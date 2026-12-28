@@ -70,9 +70,9 @@
           (println* "  " &iline)))
 
       (println* "\n--- [Phase 4] Zero-Import, Zero-Axiom Lean 4 Formal Proofs & Kernel Audits ---")
-      (let [oct-path @"/home/sqrew/Desktop/carp-faber-krahn/lean/OctahedronSuboptimal.lean"
+      (let [oct-path (FaberKrahn.repo-path "lean/OctahedronSuboptimal.lean")
             oct-res  (FaberKrahnLean.emit-and-verify-octahedron-proof! &oct-path)
-            ico-path @"/home/sqrew/Desktop/carp-faber-krahn/lean/IcosahedronSuboptimal.lean"
+            ico-path (FaberKrahn.repo-path "lean/IcosahedronSuboptimal.lean")
             ico-res  (FaberKrahnLean.emit-and-verify-icosahedron-proof! &ico-path)]
         (do
           (println* (fmt "  [F=8]  %s -> ok=%s, zero-axioms=%s"
