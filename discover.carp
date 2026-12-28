@@ -1,8 +1,10 @@
 ;; =============================================================================
 ;; carp-faber-krahn / discover.carp
 ;; Automated 3D Polyhedral Rayleigh-Faber-Krahn Discovery, carp-kanren clp(FD)
-;; Simple Face-Spectrum Enumeration, Ring-Z Exact-Q Certification, & Live
-;; Zero-Axiom Lean 4 Proof Verification Dethroning Plato's Regular Octahedron!
+;; Simple Face-Spectrum Enumeration, Ring-Z & Ring-Z[phi] Exact Certification,
+;; & Live Zero-Axiom Lean 4 Proofs Dethroning BOTH Non-Simple Platonic Solids:
+;;   - Stage 1 (F = 8) : Plato's Regular Octahedron  vs D_2d Snub 8-Hedron
+;;   - Stage 2 (F = 20): Plato's Regular Icosahedron vs D_2h C_36 Fullerene!
 ;; =============================================================================
 
 (load "carp-faber-krahn.carp")
@@ -16,52 +18,71 @@
       (println* "  CARP-FABER-KRAHN: 3D Polyhedral Dirichlet Eigenvalue & Platonic Suboptimality Engine")
       (println* "==========================================================================================")
 
-      (println* "\n--- [Phase 1] carp-kanren 64-Bit clp(FD) Simple F=8 Face-Spectrum & Corner Pruning ---")
-      (let [spectra (FaberKrahnKanren.enumerate-f8-simple-spectra &kb)
-            round1  (FaberKrahnKanren.prove-unique-round-f8-spectrum &kb)
-            seeds   (FaberKrahnKanren.query-f8-challengers &kb)
+      (println* "\n--- [Phase 1] carp-kanren 64-Bit clp(FD) Simple Face-Spectrum & Platonic Pruning ---")
+      (let [spec8   (FaberKrahnKanren.enumerate-f8-simple-spectra &kb)
+            round8  (FaberKrahnKanren.prove-unique-round-f8-spectrum &kb)
+            seeds8  (FaberKrahnKanren.query-f8-challengers &kb)
+            spec20  (FaberKrahnKanren.enumerate-f20-simple-spectra &kb)
+            full20  (FaberKrahnKanren.prove-unique-fullerene-f20-spectrum &kb)
+            seeds20 (FaberKrahnKanren.query-f20-challengers &kb)
             law     (FaberKrahnKanren.induce-suboptimality-law! &kb)]
         (do
-          (println* (fmt "  Simple F=8 Spectra (3*f3 + 2*f4 + f5 = 12, sum = 8) : %d solutions" (Array.length &spectra)))
-          (for [i 0 (Array.length &spectra)]
-            (println* "    (f3 f4 f5 f6) = " (Array.unsafe-nth &spectra i)))
-          (println* (fmt "  Unique Triangle-Free & Hexagon-Free F=8 Spectrum    : %s"
-                         (if (> (Array.length &round1) 0) (Array.unsafe-nth &round1 0) "(none)")))
-          (println* (fmt "  Pruned Trivalent Challengers (4-valent Octahedron excluded) : %d seeds" (Array.length &seeds)))
-          (println* "  Plotkin Anti-Unified Platonic Suboptimality Law     : " &law)))
+          (println* (fmt "  Simple F=8  Spectra (3*f3 + 2*f4 + f5 = 12, sum = 8)  : %d solutions -> unique round (f3=f6=0): %s (%d trivalent seeds)"
+                         (Array.length &spec8)
+                         (if (> (Array.length &round8) 0) (Array.unsafe-nth &round8 0) "(none)")
+                         (Array.length &seeds8)))
+          (println* (fmt "  Simple F=20 Spectra (3*f3 + 2*f4 + f5 = 12, sum = 20) : %d solutions -> unique fullerene (f3=f4=0): %s (%d trivalent seeds)"
+                         (Array.length &spec20)
+                         (if (> (Array.length &full20) 0) (Array.unsafe-nth &full20 0) "(none)")
+                         (Array.length &seeds20)))
+          (println* "  Plotkin Anti-Unified Platonic Suboptimality Law       : " &law)))
 
-      (println* "\n--- [Phase 2] Closed-Form p-FEM (p = 6) Spectral Survey & D_2d Shape Optimization ---")
+      (println* "\n--- [Phase 2] Closed-Form p-FEM Spectral Survey & Shape Optimization (F = 6, 8, 20) ---")
       (let [u-cube (FaberKrahn.make-cube)
             e-cube (FaberKrahn.eval-pfem &u-cube 6)
             u-oct  (FaberKrahn.make-octahedron)
             e-oct  (FaberKrahn.eval-pfem &u-oct 6)
-            u-hex  (FaberKrahn.make-hex-prism 1.040)
-            e-hex  (FaberKrahn.eval-pfem &u-hex 6)
             u-d2d  (FaberKrahn.optimize-d2d-8hedron 1.35 1.66 0.43 5)
-            e-d2d  (FaberKrahn.eval-pfem &u-d2d 6)]
+            e-d2d  (FaberKrahn.eval-pfem &u-d2d 6)
+            u-ico  (FaberKrahn.make-icosahedron)
+            e-ico  (FaberKrahn.eval-pfem &u-ico 6)
+            u-c36  (FaberKrahn.optimize-c36-fullerene 1.00 0.783 0.621 3)
+            e-c36  (FaberKrahn.eval-pfem &u-c36 5)]
         (do
           (println* (fmt "  Cube [-1,1]^3 Ground Truth (F=6, exact 3*pi^2 = 29.608813) : p=6 Phi = %.8f (DOFs=%d)"
                          @(FKEval.phi-norm &e-cube) @(FKEval.n-dof &e-cube)))
           (println* (fmt "  Plato's Regular Octahedron (F=8, V=6, 4-valent)            : p=6 Phi = %.8f (cub = %.4f)"
                          @(FKEval.phi-norm &e-oct) @(FKEval.phi-cub &e-oct)))
-          (println* (fmt "  Regular D_6h Hexagonal Prism (F=8, V=12, trivalent)        : p=6 Phi = %.8f (diff = %+.6f)"
-                         @(FKEval.phi-norm &e-hex) (- @(FKEval.phi-norm &e-hex) @(FKEval.phi-norm &e-oct))))
           (println* (fmt "  Optimized D_2d Snub 8-Hedron (F=8, V=12, 4 quad + 4 pent)  : p=6 Phi = %.8f (diff = %+.6f!)"
-                         @(FKEval.phi-norm &e-d2d) (- @(FKEval.phi-norm &e-d2d) @(FKEval.phi-norm &e-oct))))))
+                         @(FKEval.phi-norm &e-d2d) (- @(FKEval.phi-norm &e-d2d) @(FKEval.phi-norm &e-oct))))
+          (println* (fmt "  Plato's Regular Icosahedron (F=20, V=12, 5-valent)         : p=6 Phi = %.8f (cub = %.4f)"
+                         @(FKEval.phi-norm &e-ico) @(FKEval.phi-cub &e-ico)))
+          (println* (fmt "  Optimized D_2h C_36 Fullerene (F=20, V=36, 12 pent + 8 hex): p=5 Phi = %.8f (diff = %+.6f!)"
+                         @(FKEval.phi-norm &e-c36) (- @(FKEval.phi-norm &e-c36) @(FKEval.phi-norm &e-ico))))))
 
-      (println* "\n--- [Phase 3] 100% Zero-Float Ring-Z Exact Rational (Q) Continuum Proof Certificate ---")
-      (let [qcert (FaberKrahn.certify-embedded-octahedron-proof)
-            qline (FaberKrahn.format-proof-cert &qcert)]
-        (println* "  " &qline))
-
-      (println* "\n--- [Phase 4] Zero-Import, Zero-Axiom Lean 4 Formal Proof Generation & Kernel Audit ---")
-      (let [lean-path @"/home/sqrew/Desktop/carp-faber-krahn/lean/OctahedronSuboptimal.lean"
-            lres      (FaberKrahnLean.emit-and-verify-octahedron-proof! &lean-path)]
+      (println* "\n--- [Phase 3] 100% Zero-Float Ring-Z & Ring-Z[phi] Continuum Proof Certificates ---")
+      (let [ocert (FaberKrahn.certify-embedded-octahedron-proof)
+            oline (FaberKrahn.format-proof-cert &ocert)
+            icert (FaberKrahn.certify-embedded-icosahedron-proof)
+            iline (FaberKrahn.format-ico-proof-cert &icert)]
         (do
-          (println* (fmt "  Lean 4 File            : %s" &lean-path))
-          (println* (fmt "  Kernel Exit 0 (`ok`)   : %s" (if @(LeanVerifyResult.ok &lres) "true" "false")))
-          (println* (fmt "  Whitelist Verified     : %s" (if @(LeanVerifyResult.kernel-verified &lres) "true" "false")))
-          (println* (fmt "  Strictly ZERO Axioms   : %s" (if @(LeanVerifyResult.zero-axioms &lres) "true" "false")))
-          (println* "  Lean `#print axioms`   :")
-          (println* @(LeanVerifyResult.output &lres))))
+          (println* "  " &oline)
+          (println* "  " &iline)))
+
+      (println* "\n--- [Phase 4] Zero-Import, Zero-Axiom Lean 4 Formal Proofs & Kernel Audits ---")
+      (let [oct-path @"/home/sqrew/Desktop/carp-faber-krahn/lean/OctahedronSuboptimal.lean"
+            oct-res  (FaberKrahnLean.emit-and-verify-octahedron-proof! &oct-path)
+            ico-path @"/home/sqrew/Desktop/carp-faber-krahn/lean/IcosahedronSuboptimal.lean"
+            ico-res  (FaberKrahnLean.emit-and-verify-icosahedron-proof! &ico-path)]
+        (do
+          (println* (fmt "  [F=8]  %s -> ok=%s, zero-axioms=%s"
+                         &oct-path
+                         (if @(LeanVerifyResult.ok &oct-res) "true" "false")
+                         (if @(LeanVerifyResult.zero-axioms &oct-res) "true" "false")))
+          (println* @(LeanVerifyResult.output &oct-res))
+          (println* (fmt "  [F=20] %s -> ok=%s, zero-axioms=%s"
+                         &ico-path
+                         (if @(LeanVerifyResult.ok &ico-res) "true" "false")
+                         (if @(LeanVerifyResult.zero-axioms &ico-res) "true" "false")))
+          (println* @(LeanVerifyResult.output &ico-res))))
       0)))

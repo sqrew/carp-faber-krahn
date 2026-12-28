@@ -568,4 +568,656 @@ def verifyOctahedronBartaList (wList : List Int) (lamNum lamDen : Int) : Bool :=
   (defn emit-and-verify-octahedron-proof! [lean-path]
     (let [doc (build-octahedron-proof-doc)]
       (LeanDoc.verify! &doc lean-path)))
+
+  ;; ===========================================================================
+  ;; STAGE 2: Zero-Import, Zero-Axiom Lean 4 Proof Dethroning Plato's Regular
+  ;;          Icosahedron (F = 20) over Exact Quadratic Integer Ring Z[phi]!
+  ;; ===========================================================================
+
+  (hidden fmt-planes20-list-lean)
+  (defn fmt-planes20-list-lean [a60]
+    (let [out @"[\n"]
+      (do
+        (for [i 0 20]
+          (let [sep (if (= i 19) @"\n" @",\n")
+                ax  (LeanEmit.fmt-int @(Array.unsafe-nth a60 (* 3 i)))
+                ay  (LeanEmit.fmt-int @(Array.unsafe-nth a60 (+ (* 3 i) 1)))
+                az  (LeanEmit.fmt-int @(Array.unsafe-nth a60 (+ (* 3 i) 2)))]
+            (set! out (String.concat &[out @"  (" ax @", " ay @", " az @")" sep]))))
+        (String.concat &[out @"]"]))))
+
+  (hidden lean-ico-prelude-src)
+  (defn lean-ico-prelude-src []
+    (String.copy "-- ============================================================================
+-- 1. Constructive Pointwise Picone & Quadratic Ring Z[phi] Laws (0 Axioms!)
+-- ============================================================================
+
+theorem int_sq_nonneg : (x : Int) → Int.NonNeg (x * x)
+  | .ofNat n   => .mk (n * n)
+  | .negSucc n => .mk ((n + 1) * (n + 1))
+
+theorem int_add_nonneg : {a b : Int} → Int.NonNeg a → Int.NonNeg b → Int.NonNeg (a + b)
+  | .ofNat na, .ofNat nb, _, _ => .mk (na + nb)
+
+theorem picone_pointwise_int_nonneg_qed (phi w gx gy gz px py pz : Int) :
+    Int.NonNeg (
+      (phi * gx - w * px) * (phi * gx - w * px) +
+      (phi * gy - w * py) * (phi * gy - w * py) +
+      (phi * gz - w * pz) * (phi * gz - w * pz)
+    ) :=
+  int_add_nonneg (int_add_nonneg (int_sq_nonneg _) (int_sq_nonneg _)) (int_sq_nonneg _)
+
+#print axioms picone_pointwise_int_nonneg_qed
+
+def intNonNegB : Int → Bool
+  | .ofNat _   => true
+  | .negSucc _ => false
+
+def intPosB (a : Int) : Bool := intNonNegB (a - 1)
+def intGeB (a b : Int) : Bool := intNonNegB (a - b)
+def intGtB (a b : Int) : Bool := intPosB (a - b)
+def intLtB (a b : Int) : Bool := intPosB (b - a)
+def intLeB (a b : Int) : Bool := intNonNegB (b - a)
+def intEqB (a b : Int) : Bool := intNonNegB (a - b) && intNonNegB (b - a)
+
+-- Exact quadratic integer ring Z[phi] = { a + b*phi : a, b in Z }, phi^2 = phi + 1!
+abbrev ZPhi := Int × Int
+abbrev ZPV3 := ZPhi × ZPhi × ZPhi
+
+def zpZero : ZPhi := (0, 0)
+def zpAdd (x y : ZPhi) : ZPhi := (x.1 + y.1, x.2 + y.2)
+def zpSub (x y : ZPhi) : ZPhi := (x.1 - y.1, x.2 - y.2)
+def zpNeg (x : ZPhi) : ZPhi := (-x.1, -x.2)
+def zpScale (s : Int) (x : ZPhi) : ZPhi := (s * x.1, s * x.2)
+def zpMul (x y : ZPhi) : ZPhi :=
+  (x.1 * y.1 + x.2 * y.2, x.1 * y.2 + x.2 * y.1 + x.2 * y.2)
+def zpEqB (x y : ZPhi) : Bool := intEqB x.1 y.1 && intEqB x.2 y.2
+
+def zpNonNegB (x : ZPhi) : Bool :=
+  let bigA : Int := 2 * x.1 + x.2
+  let bigB : Int := x.2
+  if intNonNegB bigA then
+    if intNonNegB bigB then true
+    else intGeB (bigA * bigA) (5 * bigB * bigB)
+  else
+    if intNonNegB bigB then intGeB (5 * bigB * bigB) (bigA * bigA)
+    else false
+
+def zpPosB (x : ZPhi) : Bool := !(zpEqB x zpZero) && zpNonNegB x
+
+def zpvSub (u v : ZPV3) : ZPV3 := (zpSub u.1 v.1, zpSub u.2.1 v.2.1, zpSub u.2.2 v.2.2)
+def zpvAdd (u v : ZPV3) : ZPV3 := (zpAdd u.1 v.1, zpAdd u.2.1 v.2.1, zpAdd u.2.2 v.2.2)
+def zpvScale (s : Int) (u : ZPV3) : ZPV3 := (zpScale s u.1, zpScale s u.2.1, zpScale s u.2.2)
+def zpvMul (s : ZPhi) (u : ZPV3) : ZPV3 := (zpMul s u.1, zpMul s u.2.1, zpMul s u.2.2)
+def zpvDot (u v : ZPV3) : ZPhi :=
+  zpAdd (zpMul u.1 v.1) (zpAdd (zpMul u.2.1 v.2.1) (zpMul u.2.2 v.2.2))
+def zpvCross (u v : ZPV3) : ZPV3 :=
+  (zpSub (zpMul u.2.1 v.2.2) (zpMul u.2.2 v.2.1),
+   zpSub (zpMul u.2.2 v.1)   (zpMul u.1   v.2.2),
+   zpSub (zpMul u.1   v.2.1) (zpMul u.2.1 v.1))
+def zpvDet (u v w : ZPV3) : ZPhi := zpvDot u (zpvCross v w)
+
+-- ============================================================================
+-- 2. Pure Constructive Int 3D Vector, BTree & Symmetric p=3 Beta-Integral Engine
+-- ============================================================================
+
+abbrev IV3 := Int × Int × Int
+
+def ivEq (a b : IV3) : Bool :=
+  intEqB a.1 b.1 && intEqB a.2.1 b.2.1 && intEqB a.2.2 b.2.2
+
+def ivAdd (a b : IV3) : IV3 := (a.1 + b.1, a.2.1 + b.2.1, a.2.2 + b.2.2)
+def ivSub (a b : IV3) : IV3 := (a.1 - b.1, a.2.1 - b.2.1, a.2.2 - b.2.2)
+def ivScale (s : Int) (a : IV3) : IV3 := (s * a.1, s * a.2.1, s * a.2.2)
+def ivDot (a b : IV3) : Int := a.1 * b.1 + a.2.1 * b.2.1 + a.2.2 * b.2.2
+def ivCross (a b : IV3) : IV3 :=
+  (a.2.1 * b.2.2 - a.2.2 * b.2.1, a.2.2 * b.1 - a.1 * b.2.2, a.1 * b.2.1 - a.2.1 * b.1)
+def ivDet (a b c : IV3) : Int := ivDot a (ivCross b c)
+
+inductive BTree (α : Type) where
+  | empty : BTree α
+  | node  : α → BTree α → BTree α → BTree α
+
+def splitEO {α : Type} : List α → List α × List α
+  | [] => ([], [])
+  | x :: rest =>
+    let p := splitEO rest
+    (x :: p.2, p.1)
+
+def mkBTree {α : Type} : Nat → List α → BTree α
+  | 0, _ => .empty
+  | _, [] => .empty
+  | fuel + 1, x :: rest =>
+    let p := splitEO rest
+    .node x (mkBTree fuel p.1) (mkBTree fuel p.2)
+
+def natHalfParity : Nat → Nat × Bool
+  | 0 => (0, true)
+  | n + 1 =>
+    let p := natHalfParity n
+    if p.2 then (p.1, false) else (p.1 + 1, true)
+
+def getBTree {α : Type} (dflt : α) : BTree α → Nat → α
+  | .empty, _ => dflt
+  | .node x _ _, 0 => x
+  | .node _ l r, n + 1 =>
+    let hp := natHalfParity n
+    if hp.2 then getBTree dflt l hp.1 else getBTree dflt r hp.1
+
+def factN : Nat → Nat
+  | 0 => 1 | 1 => 1 | 2 => 2 | 3 => 6 | 4 => 24 | 5 => 120
+  | 6 => 720 | 7 => 5040 | 8 => 40320 | 9 => 362880 | _ => 1
+
+def invFact9Scale : Nat → Int
+  | 3 => 60480
+  | 4 => 15120
+  | 5 => 3024
+  | 6 => 504
+  | 7 => 72
+  | 8 => 9
+  | 9 => 1
+  | _ => 0
+
+def beta9 (a0 a1 a2 a3 : Nat) : Int :=
+  invFact9Scale (a0 + a1 + a2 + a3 + 3) *
+  Int.ofNat (factN a0 * factN a1 * factN a2 * factN a3)
+
+def slackLoop20 (planesT : BTree IV3) (pt : IV3) (D : Int) (f0 f1 f2 : Nat) : Nat → Bool
+  | 0 => true
+  | m + 1 =>
+    (if Nat.beq m f0 || Nat.beq m f1 || Nat.beq m f2 then true
+     else intLtB (ivDot (getBTree (0,0,0) planesT m) pt) D) &&
+    slackLoop20 planesT pt D f0 f1 f2 m
+
+def checkVert36 (planesT : BTree IV3) (D : Int) : List (IV3 × Nat × Nat × Nat) → Bool
+  | [] => true
+  | (pt, f0, f1, f2) :: rest =>
+    let a0 := getBTree (0,0,0) planesT f0
+    let a1 := getBTree (0,0,0) planesT f1
+    let a2 := getBTree (0,0,0) planesT f2
+    let tightOk := Nat.blt f0 f1 && Nat.blt f1 f2 && Nat.blt f2 20 &&
+                   !(intEqB (ivDet a0 a1 a2) 0) &&
+                   intEqB (ivDot a0 pt) D && intEqB (ivDot a1 pt) D && intEqB (ivDot a2 pt) D
+    let distinctOk := rest.all (fun (pt2, _, _, _) => !(ivEq pt pt2))
+    tightOk && slackLoop20 planesT pt D f0 f1 f2 20 && distinctOk && checkVert36 planesT D rest
+
+def hasInc (inc : Nat × Nat × Nat) (f : Nat) : Bool :=
+  Nat.beq inc.1 f || Nat.beq inc.2.1 f || Nat.beq inc.2.2 f
+
+def sharedInc (a b : Nat × Nat × Nat) : Nat :=
+  (if hasInc b a.1 then 1 else 0) + (if hasInc b a.2.1 then 1 else 0) + (if hasInc b a.2.2 then 1 else 0)
+
+def checkCycleAdj (incT : BTree (Nat × Nat × Nat)) (f first : Nat) : Nat → List Nat → Bool
+  | prev, [] =>
+    hasInc (getBTree (0,0,0) incT prev) f &&
+    Nat.beq (sharedInc (getBTree (0,0,0) incT prev) (getBTree (0,0,0) incT first)) 2
+  | prev, nxt :: rest =>
+    hasInc (getBTree (0,0,0) incT prev) f &&
+    !(Nat.beq prev nxt) &&
+    Nat.beq (sharedInc (getBTree (0,0,0) incT prev) (getBTree (0,0,0) incT nxt)) 2 &&
+    checkCycleAdj incT f first nxt rest
+
+def checkFaceCycles20 (incT : BTree (Nat × Nat × Nat)) : List (Nat × List Nat) → Nat → Nat → Nat → Nat → Bool
+  | [], f, degAcc, f5Acc, f6Acc =>
+    Nat.beq f 20 && Nat.beq degAcc 108 && Nat.beq f5Acc 12 && Nat.beq f6Acc 8
+  | (fi, cyc) :: rest, f, degAcc, f5Acc, f6Acc =>
+    match cyc with
+    | [] => false
+    | first :: tail =>
+      let len := cyc.length
+      let f5' := f5Acc + (if Nat.beq len 5 then 1 else 0)
+      let f6' := f6Acc + (if Nat.beq len 6 then 1 else 0)
+      Nat.beq fi f && (Nat.beq len 5 || Nat.beq len 6) &&
+      checkCycleAdj incT f first first tail &&
+      checkFaceCycles20 incT rest (f + 1) (degAcc + len) f5' f6'
+
+def locInt10 : List (Nat × Nat × Nat × Nat × Int) := [
+  (1, 0, 0, 2, 3), (1, 0, 1, 1, 6), (1, 0, 2, 0, 3),
+  (1, 1, 0, 1, 6), (1, 1, 1, 0, 6), (1, 2, 0, 0, 3),
+  (2, 0, 0, 1, 3), (2, 0, 1, 0, 3), (2, 1, 0, 0, 3),
+  (3, 0, 0, 0, 1)
+]
+
+def buildCLoc10 (va vb vc : IV3) (dofPtsT : BTree IV3) (uT : BTree Int) (nDof : Nat) :
+    List (Nat × Nat × Nat × Nat × Int) → List Nat → Option (List (Nat × Nat × Nat × Nat × Int))
+  | [], gids =>
+    match gids with
+    | [] => some []
+    | _ :: _ => none
+  | (i0, i1, i2, i3, mult) :: lr, gids =>
+    match gids with
+    | [] => none
+    | gid :: gr =>
+      let ptExp := ivAdd (ivScale (Int.ofNat i1) va) (ivAdd (ivScale (Int.ofNat i2) vb) (ivScale (Int.ofNat i3) vc))
+      if !(ivEq ptExp (getBTree (0,0,0) dofPtsT gid)) || !(Nat.blt gid nDof) then none
+      else
+        match buildCLoc10 va vb vc dofPtsT uT nDof lr gr with
+        | none => none
+        | some tail => some ((i0, i1, i2, i3, mult * getBTree 0 uT gid) :: tail)
+
+def sumUpperPairs (pairFn : (Nat × Nat × Nat × Nat × Int) → (Nat × Nat × Nat × Nat × Int) → Int × Int) :
+    List (Nat × Nat × Nat × Nat × Int) → Int × Int
+  | [] => (0, 0)
+  | a :: rest =>
+    let (dk0, dm0) := pairFn a a
+    let (rk, rm) := rest.foldl (fun (ak, am) b =>
+      let (dk, dm) := pairFn a b
+      (ak + 2 * dk, am + 2 * dm)
+    ) (dk0, dm0)
+    let (tk, tm) := sumUpperPairs pairFn rest
+    (rk + tk, rm + tm)
+
+def evalOneTet (vertsT : BTree IV3) (dofPtsT : BTree IV3) (uT : BTree Int) (nDof : Nat) (lcmDet : Int)
+    (rec : Nat × Nat × Nat × Int × List Nat) : Option (Int × Int × Int) :=
+  let (ia, ib, ic, kScale, gids) := rec
+  let va := getBTree (0,0,0) vertsT ia
+  let vb := getBTree (0,0,0) vertsT ib
+  let vc := getBTree (0,0,0) vertsT ic
+  let d6 := ivDet va vb vc
+  if intLeB d6 0 || intLeB kScale 0 || !(intEqB (kScale * d6) lcmDet) then
+    none
+  else
+    match buildCLoc10 va vb vc dofPtsT uT nDof locInt10 gids with
+    | none => none
+    | some active =>
+      let c1 := ivCross vb vc
+      let c2 := ivCross vc va
+      let c3 := ivCross va vb
+      let c0 := ivScale (-1) (ivAdd c1 (ivAdd c2 c3))
+      let g00 := ivDot c0 c0; let g01 := ivDot c0 c1; let g02 := ivDot c0 c2; let g03 := ivDot c0 c3
+      let g11 := ivDot c1 c1; let g12 := ivDot c1 c2; let g13 := ivDot c1 c3
+      let g22 := ivDot c2 c2; let g23 := ivDot c2 c3; let g33 := ivDot c3 c3
+      let gAt (q r : Nat) : Int :=
+        if Nat.beq q 0 then (if Nat.beq r 0 then g00 else if Nat.beq r 1 then g01 else if Nat.beq r 2 then g02 else g03)
+        else if Nat.beq q 1 then (if Nat.beq r 0 then g01 else if Nat.beq r 1 then g11 else if Nat.beq r 2 then g12 else g13)
+        else if Nat.beq q 2 then (if Nat.beq r 0 then g02 else if Nat.beq r 1 then g12 else if Nat.beq r 2 then g22 else g23)
+        else (if Nat.beq r 0 then g03 else if Nat.beq r 1 then g13 else if Nat.beq r 2 then g23 else g33)
+      let pairContrib (a b : Nat × Nat × Nat × Nat × Int) : Int × Int :=
+        let (a0, a1, a2, a3, ca) := a
+        let (b0, b1, b2, b3, cb) := b
+        if intEqB ca 0 || intEqB cb 0 then (0, 0)
+        else
+          let cc := ca * cb
+          let s0 := a0 + b0; let s1 := a1 + b1; let s2 := a2 + b2; let s3 := a3 + b3
+          let mTerm := cc * d6 * beta9 s0 s1 s2 s3
+          let qTerm (q aq : Nat) (r br : Nat) : Int :=
+            if Nat.beq aq 0 || Nat.beq br 0 then 0
+            else
+              let t0 := s0 - (if Nat.beq q 0 then 1 else 0) - (if Nat.beq r 0 then 1 else 0)
+              let t1 := s1 - (if Nat.beq q 1 then 1 else 0) - (if Nat.beq r 1 then 1 else 0)
+              let t2 := s2 - (if Nat.beq q 2 then 1 else 0) - (if Nat.beq r 2 then 1 else 0)
+              let t3 := s3 - (if Nat.beq q 3 then 1 else 0) - (if Nat.beq r 3 then 1 else 0)
+              gAt q r * Int.ofNat (aq * br) * beta9 t0 t1 t2 t3
+          let rowQ (q aq : Nat) : Int :=
+            qTerm q aq 0 b0 + qTerm q aq 1 b1 + qTerm q aq 2 b2 + qTerm q aq 3 b3
+          let kd := rowQ 0 a0 + rowQ 1 a1 + rowQ 2 a2 + rowQ 3 a3
+          (cc * kScale * kd, mTerm)
+      let (tk, tm) := sumUpperPairs pairContrib active
+      some (d6, tk, tm)
+
+def fanTris (v0 : Nat) : Nat → List Nat → List (Nat × Nat × Nat)
+  | _, [] => []
+  | prev, nxt :: mr => (v0, prev, nxt) :: fanTris v0 nxt mr
+
+def flattenCycleTets : List (Nat × List Nat) → List (Nat × Nat × Nat)
+  | [] => []
+  | (_, cyc) :: rest =>
+    match cyc with
+    | [] => []
+    | v0 :: r0 =>
+      match r0 with
+      | [] => []
+      | v1 :: r1 =>
+        match r1 with
+        | [] => []
+        | v2 :: tail =>
+          (v0, v1, v2) :: fanTris v0 v2 tail ++ flattenCycleTets rest
+
+def evalAllTets (vertsT : BTree IV3) (dofPtsT : BTree IV3) (uT : BTree Int) (nDof : Nat) (lcmDet : Int) :
+    List (Nat × Nat × Nat) → List (Nat × Nat × Nat × Int × List Nat) → Option (Int × Int × Int)
+  | [], recs =>
+    match recs with
+    | [] => some (0, 0, 0)
+    | _ :: _ => none
+  | (ea, eb, ec) :: er, recs =>
+    match recs with
+    | [] => none
+    | rec :: rr =>
+      let (ia, ib, ic, _, _) := rec
+      if !(Nat.beq ea ia && Nat.beq eb ib && Nat.beq ec ic) then none
+      else
+        match evalOneTet vertsT dofPtsT uT nDof lcmDet rec, evalAllTets vertsT dofPtsT uT nDof lcmDet er rr with
+        | some (d6, tk, tm), some (vk, qk, qm) => some (vk + d6, qk + tk, qm + tm)
+        | none, _ => none
+        | some _, none => none
+
+-- ============================================================================
+-- 3. Exact Z[phi] 4-Tet Coxeter-120 Collar Bernstein-Picone-Barta Verifier
+-- ============================================================================
+
+def triCount (s : Nat) : Nat := (natHalfParity ((s + 1) * (s + 2))).1
+
+def sumTri : Nat → Nat → Nat
+  | _, 0 => 0
+  | d, i0 + 1 => sumTri d i0 + triCount (d - i0)
+
+def sumRow : Nat → Nat → Nat
+  | _, 0 => 0
+  | rem, i1 + 1 => sumRow rem i1 + (rem - i1 + 1)
+
+def idx4 (d i0 i1 i2 : Nat) : Nat :=
+  sumTri d i0 + sumRow (d - i0) i1 + i2
+
+def genList4L2 (i0 i1 r2 : Nat) : Nat → List (Nat × Nat × Nat × Nat)
+  | 0 => []
+  | c2 + 1 =>
+    let i2 := r2 + 1 - (c2 + 1)
+    (i0, i1, i2, r2 - i2) :: genList4L2 i0 i1 r2 c2
+
+def genList4L1 (i0 r1 : Nat) : Nat → List (Nat × Nat × Nat × Nat)
+  | 0 => []
+  | c1 + 1 =>
+    let i1 := r1 + 1 - (c1 + 1)
+    let r2 := r1 - i1
+    genList4L2 i0 i1 r2 (r2 + 1) ++ genList4L1 i0 r1 c1
+
+def genList4L0 (d : Nat) : Nat → List (Nat × Nat × Nat × Nat)
+  | 0 => []
+  | c0 + 1 =>
+    let i0 := d + 1 - (c0 + 1)
+    let r1 := d - i0
+    genList4L1 i0 r1 (r1 + 1) ++ genList4L0 d c0
+
+def genList4 (d : Nat) : List (Nat × Nat × Nat × Nat) := genList4L0 d (d + 1)
+
+def genList3L1 (j0 r1 : Nat) : Nat → List (Nat × Nat × Nat)
+  | 0 => []
+  | c1 + 1 =>
+    let j1 := r1 + 1 - (c1 + 1)
+    (j0, j1, r1 - j1) :: genList3L1 j0 r1 c1
+
+def genList3L0 (d : Nat) : Nat → List (Nat × Nat × Nat)
+  | 0 => []
+  | c0 + 1 =>
+    let j0 := d + 1 - (c0 + 1)
+    let r1 := d - j0
+    genList3L1 j0 r1 (r1 + 1) ++ genList3L0 d c0
+
+def genList3 (d : Nat) : List (Nat × Nat × Nat) := genList3L0 d (d + 1)
+
+def elevate4StepInt (d : Nat) (inT : BTree Int) : List Int :=
+  (genList4 (d + 1)).map (fun (k0, k1, k2, k3) =>
+    (if Nat.blt 0 k0 then Int.ofNat k0 * getBTree 0 inT (idx4 d (k0 - 1) k1 k2) else 0) +
+    (if Nat.blt 0 k1 then Int.ofNat k1 * getBTree 0 inT (idx4 d k0 (k1 - 1) k2) else 0) +
+    (if Nat.blt 0 k2 then Int.ofNat k2 * getBTree 0 inT (idx4 d k0 k1 (k2 - 1)) else 0) +
+    (if Nat.blt 0 k3 then Int.ofNat k3 * getBTree 0 inT (idx4 d k0 k1 k2) else 0)
+  )
+
+def elevate4StepZP (d : Nat) (inT : BTree ZPhi) : List ZPhi :=
+  (genList4 (d + 1)).map (fun (k0, k1, k2, k3) =>
+    let t0 := if Nat.blt 0 k0 then zpScale (Int.ofNat k0) (getBTree zpZero inT (idx4 d (k0 - 1) k1 k2)) else zpZero
+    let t1 := if Nat.blt 0 k1 then zpScale (Int.ofNat k1) (getBTree zpZero inT (idx4 d k0 (k1 - 1) k2)) else zpZero
+    let t2 := if Nat.blt 0 k2 then zpScale (Int.ofNat k2) (getBTree zpZero inT (idx4 d k0 k1 (k2 - 1))) else zpZero
+    let t3 := if Nat.blt 0 k3 then zpScale (Int.ofNat k3) (getBTree zpZero inT (idx4 d k0 k1 k2)) else zpZero
+    zpAdd (zpAdd t0 t1) (zpAdd t2 t3)
+  )
+
+def collarVertBary4 : List (Nat × Nat × Nat) := [
+  (0, 0, 0), (4, 0, 0), (0, 4, 0), (0, 0, 4),
+  (3, 0, 0), (0, 3, 0), (0, 0, 3)
+]
+
+def checkTetMapC0 (baryT : BTree (Nat × Nat × Nat)) (v0 v1 v2 v3 : Nat) (pts372T : BTree (Nat × Nat × Nat)) :
+    List (Nat × Nat × Nat × Nat) → List Nat → Bool
+  | [], gids =>
+    match gids with
+    | [] => true
+    | _ :: _ => false
+  | (i0, i1, i2, i3) :: lr, gids =>
+    match gids with
+    | [] => false
+    | gid :: gr =>
+      let b0 := getBTree (0,0,0) baryT v0
+      let b1 := getBTree (0,0,0) baryT v1
+      let b2 := getBTree (0,0,0) baryT v2
+      let b3 := getBTree (0,0,0) baryT v3
+      let expB := (i0*b0.1 + i1*b1.1 + i2*b2.1 + i3*b3.1,
+                   i0*b0.2.1 + i1*b1.2.1 + i2*b2.2.1 + i3*b3.2.1,
+                   i0*b0.2.2 + i1*b1.2.2 + i2*b2.2.2 + i3*b3.2.2)
+      let gotB := getBTree (999,999,999) pts372T gid
+      Nat.blt gid 372 &&
+      Nat.beq expB.1 gotB.1 && Nat.beq expB.2.1 gotB.2.1 && Nat.beq expB.2.2 gotB.2.2 &&
+      checkTetMapC0 baryT v0 v1 v2 v3 pts372T lr gr
+
+def checkMirror7ZP (l3_6 : List (Nat × Nat × Nat)) (g0 g1 g2 g3 : ZPV3) (bT : BTree Int) (dir : ZPV3) (s0 s1 s2 : Nat) : Bool :=
+  let d0 := zpvDot g0 dir; let d1 := zpvDot g1 dir; let d2 := zpvDot g2 dir; let d3 := zpvDot g3 dir
+  l3_6.all (fun (j0, j1, j2) =>
+    let b0 := if Nat.beq s0 0 then j0 else if Nat.beq s1 0 then j1 else if Nat.beq s2 0 then j2 else 0
+    let b1 := if Nat.beq s0 1 then j0 else if Nat.beq s1 1 then j1 else if Nat.beq s2 1 then j2 else 0
+    let b2 := if Nat.beq s0 2 then j0 else if Nat.beq s1 2 then j1 else if Nat.beq s2 2 then j2 else 0
+    let sum :=
+      zpAdd (zpAdd (zpScale (getBTree 0 bT (idx4 7 (b0 + 1) b1 b2)) d0)
+                   (zpScale (getBTree 0 bT (idx4 7 b0 (b1 + 1) b2)) d1))
+            (zpAdd (zpScale (getBTree 0 bT (idx4 7 b0 b1 (b2 + 1))) d2)
+                   (zpScale (getBTree 0 bT (idx4 7 b0 b1 b2)) d3))
+    zpNonNegB sum
+  )
+
+def checkShared7ZP (l3_6 : List (Nat × Nat × Nat))
+    (gA0 gA1 gA2 gA3 : ZPV3) (bAT : BTree Int) (dA : Int) (nA : ZPV3) (a0 a1 a2 : Nat)
+    (gB0 gB1 gB2 gB3 : ZPV3) (bBT : BTree Int) (dB : Int) (nB : ZPV3) (c0 c1 c2 : Nat) : Bool :=
+  let dA0 := zpvDot gA0 nA; let dA1 := zpvDot gA1 nA; let dA2 := zpvDot gA2 nA; let dA3 := zpvDot gA3 nA
+  let dB0 := zpvDot gB0 nB; let dB1 := zpvDot gB1 nB; let dB2 := zpvDot gB2 nB; let dB3 := zpvDot gB3 nB
+  l3_6.all (fun (j0, j1, j2) =>
+    let pA0 := if Nat.beq a0 0 then j0 else if Nat.beq a1 0 then j1 else if Nat.beq a2 0 then j2 else 0
+    let pA1 := if Nat.beq a0 1 then j0 else if Nat.beq a1 1 then j1 else if Nat.beq a2 1 then j2 else 0
+    let pA2 := if Nat.beq a0 2 then j0 else if Nat.beq a1 2 then j1 else if Nat.beq a2 2 then j2 else 0
+    let pB0 := if Nat.beq c0 0 then j0 else if Nat.beq c1 0 then j1 else if Nat.beq c2 0 then j2 else 0
+    let pB1 := if Nat.beq c0 1 then j0 else if Nat.beq c1 1 then j1 else if Nat.beq c2 1 then j2 else 0
+    let pB2 := if Nat.beq c0 2 then j0 else if Nat.beq c1 2 then j1 else if Nat.beq c2 2 then j2 else 0
+    let sA :=
+      zpAdd (zpAdd (zpScale (getBTree 0 bAT (idx4 7 (pA0 + 1) pA1 pA2)) dA0)
+                   (zpScale (getBTree 0 bAT (idx4 7 pA0 (pA1 + 1) pA2)) dA1))
+            (zpAdd (zpScale (getBTree 0 bAT (idx4 7 pA0 pA1 (pA2 + 1))) dA2)
+                   (zpScale (getBTree 0 bAT (idx4 7 pA0 pA1 pA2)) dA3))
+    let sB :=
+      zpAdd (zpAdd (zpScale (getBTree 0 bBT (idx4 7 (pB0 + 1) pB1 pB2)) dB0)
+                   (zpScale (getBTree 0 bBT (idx4 7 pB0 (pB1 + 1) pB2)) dB1))
+            (zpAdd (zpScale (getBTree 0 bBT (idx4 7 pB0 pB1 (pB2 + 1))) dB2)
+                   (zpScale (getBTree 0 bBT (idx4 7 pB0 pB1 pB2)) dB3))
+    zpNonNegB (zpAdd (zpScale dB sA) (zpScale dA sB))
+  )
+
+def zipCheckPdeZP (lamDen rhsMul : Int) : List ZPhi → List Int → Bool
+  | [], pList =>
+    match pList with
+    | [] => true
+    | _ :: _ => false
+  | lm :: lr, pList =>
+    match pList with
+    | [] => false
+    | pm :: pr =>
+      intPosB pm && zpNonNegB (zpSub (zpScale lamDen lm) (rhsMul * pm, 0)) &&
+      zipCheckPdeZP lamDen rhsMul lr pr
+
+def buildTetGradsZP (t0 t1 t2 t3 : ZPV3) (dExp : Int) : Option (ZPV3 × ZPV3 × ZPV3 × ZPV3) :=
+  let e1 := zpvSub t1 t0; let e2 := zpvSub t2 t0; let e3 := zpvSub t3 t0
+  let detZP := zpvDet e1 e2 e3
+  let invPhi2 : ZPhi := (2, -1)
+  let dPure := zpMul invPhi2 detZP
+  if !(intEqB dPure.2 0) || intEqB dPure.1 0 then none
+  else
+    let sgn : Int := if intLtB dPure.1 0 then -1 else 1
+    let dPos : Int := sgn * dPure.1
+    if !(intEqB dPos (24 * dExp)) then none
+    else
+      let unitS : ZPhi := zpScale sgn invPhi2
+      let g1 := zpvMul unitS (zpvCross e2 e3)
+      let g2 := zpvMul unitS (zpvCross e3 e1)
+      let g3 := zpvMul unitS (zpvCross e1 e2)
+      let g0 := zpvScale (-1) (zpvAdd g1 (zpvAdd g2 g3))
+      some (g0, g1, g2, g3)
+
+def checkTetVolume10ZP (l5 : List (Nat × Nat × Nat × Nat)) (g0 g1 g2 g3 : ZPV3) (bT : BTree Int) (ds lamNum lamDen : Int) : Bool :=
+  let d00 := zpvDot g0 g0; let d01 := zpvDot g0 g1; let d02 := zpvDot g0 g2; let d03 := zpvDot g0 g3
+  let d11 := zpvDot g1 g1; let d12 := zpvDot g1 g2; let d13 := zpvDot g1 g3
+  let d22 := zpvDot g2 g2; let d23 := zpvDot g2 g3; let d33 := zpvDot g3 g3
+  let l5Vals := l5.map (fun (k0, k1, k2, _) =>
+    let bAt (c0 c1 c2 : Nat) : Int := getBTree 0 bT (idx4 7 c0 c1 c2)
+    let diag :=
+      zpAdd (zpAdd (zpScale (bAt (k0+2) k1 k2) d00) (zpScale (bAt k0 (k1+2) k2) d11))
+            (zpAdd (zpScale (bAt k0 k1 (k2+2)) d22) (zpScale (bAt k0 k1 k2) d33))
+    let off :=
+      zpAdd (zpAdd (zpAdd (zpScale (bAt (k0+1) (k1+1) k2) d01) (zpScale (bAt (k0+1) k1 (k2+1)) d02))
+                   (zpAdd (zpScale (bAt (k0+1) k1 k2) d03)     (zpScale (bAt k0 (k1+1) (k2+1)) d12)))
+            (zpAdd (zpScale (bAt k0 (k1+1) k2) d13)            (zpScale (bAt k0 k1 (k2+1)) d23))
+    zpScale (-42) (zpAdd diag (zpScale 2 off))
+  )
+  let l6  := elevate4StepZP 5 (mkBTree 9 l5Vals)
+  let l7  := elevate4StepZP 6 (mkBTree 9 l6)
+  let l8  := elevate4StepZP 7 (mkBTree 9 l7)
+  let l9  := elevate4StepZP 8 (mkBTree 9 l8)
+  let l10 := elevate4StepZP 9 (mkBTree 9 l9)
+  let p8  := elevate4StepInt 7 bT
+  let p9  := elevate4StepInt 8 (mkBTree 9 p8)
+  let p10 := elevate4StepInt 9 (mkBTree 9 p9)
+  let rhsMul : Int := lamNum * 42 * ds * ds
+  zipCheckPdeZP lamDen rhsMul l10 p10
+
+def verifyIcosahedronBartaZP (wList : List Int) (pts372 : List (Nat × Nat × Nat))
+    (m0 m1 m2 m3 : List Nat) (lamNum lamDen : Int) : Bool :=
+  if !(Nat.beq wList.length 372) || !(Nat.beq pts372.length 372) ||
+     !(Nat.beq m0.length 120) || !(Nat.beq m1.length 120) ||
+     !(Nat.beq m2.length 120) || !(Nat.beq m3.length 120) ||
+     intLeB lamNum 0 || intLeB lamDen 0 || !(wList.all (fun w => intGeB w 1)) then
+    false
+  else
+    let baryT   := mkBTree 4 collarVertBary4
+    let pts372T := mkBTree 9 pts372
+    let l7      := genList4 7
+    if !(checkTetMapC0 baryT 0 4 5 6 pts372T l7 m0 &&
+         checkTetMapC0 baryT 4 5 6 3 pts372T l7 m1 &&
+         checkTetMapC0 baryT 4 5 2 3 pts372T l7 m2 &&
+         checkTetMapC0 baryT 4 1 2 3 pts372T l7 m3) then
+      false
+    else
+      let wT  := mkBTree 9 wList
+      let b0T := mkBTree 9 (m0.map (fun g => getBTree 0 wT g))
+      let b1T := mkBTree 9 (m1.map (fun g => getBTree 0 wT g))
+      let b2T := mkBTree 9 (m2.map (fun g => getBTree 0 wT g))
+      let b3T := mkBTree 9 (m3.map (fun g => getBTree 0 wT g))
+
+      let v0 : ZPV3 := ((0,0),  (0,0),   (0,0))
+      let vF : ZPV3 := ((8,8),  (8,8),   (8,8))
+      let vE : ZPV3 := ((12,0), (12,12), (0,12))
+      let vV : ZPV3 := ((0,0),  (24,0),  (0,24))
+      let pF : ZPV3 := ((6,6),  (6,6),   (6,6))
+      let pE : ZPV3 := ((9,0),  (9,9),   (0,9))
+      let pV : ZPV3 := ((0,0),  (18,0),  (0,18))
+
+      match buildTetGradsZP v0 pF pE pV 81,
+            buildTetGradsZP pF pE pV vV 27,
+            buildTetGradsZP pF pE vE vV 36,
+            buildTetGradsZP pF vF vE vV 48 with
+      | some (g00,g01,g02,g03), some (g10,g11,g12,g13),
+        some (g20,g21,g22,g23), some (g30,g31,g32,g33) =>
+        let dirM1 : ZPV3 := ((1, 0),  (-1, 1), (0, -1))
+        let dirM2 : ZPV3 := ((-1, 1), (0, -1), (1, 0))
+        let dirM3 : ZPV3 := ((-1,-1), (0, 1),  (-1, 0))
+        let l3_6 := genList3 6
+        let mirOk :=
+          checkMirror7ZP l3_6 g00 g01 g02 g03 b0T dirM1 0 1 2 &&
+          checkMirror7ZP l3_6 g20 g21 g22 g23 b2T dirM1 0 1 2 &&
+          checkMirror7ZP l3_6 g30 g31 g32 g33 b3T dirM1 0 1 2 &&
+          checkMirror7ZP l3_6 g00 g01 g02 g03 b0T dirM2 0 1 3 &&
+          checkMirror7ZP l3_6 g10 g11 g12 g13 b1T dirM2 0 2 3 &&
+          checkMirror7ZP l3_6 g30 g31 g32 g33 b3T dirM2 0 1 3 &&
+          checkMirror7ZP l3_6 g00 g01 g02 g03 b0T dirM3 0 2 3 &&
+          checkMirror7ZP l3_6 g10 g11 g12 g13 b1T dirM3 1 2 3 &&
+          checkMirror7ZP l3_6 g20 g21 g22 g23 b2T dirM3 1 2 3
+
+        let nS0_0 := zpvCross (zpvSub pE pF) (zpvSub pV pF)
+        let nS0   := if zpPosB (zpvDot nS0_0 (zpvSub v0 pF)) then zpvScale (-1) nS0_0 else nS0_0
+        let nS1_0 := zpvCross (zpvSub pE pF) (zpvSub vV pF)
+        let nS1   := if zpPosB (zpvDot nS1_0 (zpvSub pV pF)) then zpvScale (-1) nS1_0 else nS1_0
+        let nS2_0 := zpvCross (zpvSub vE pF) (zpvSub vV pF)
+        let nS2   := if zpPosB (zpvDot nS2_0 (zpvSub pE pF)) then zpvScale (-1) nS2_0 else nS2_0
+
+        let sharedOk :=
+          checkShared7ZP l3_6 g00 g01 g02 g03 b0T 81 nS0 1 2 3 g10 g11 g12 g13 b1T 27 (zpvScale (-1) nS0) 0 1 2 &&
+          checkShared7ZP l3_6 g10 g11 g12 g13 b1T 27 nS1 0 1 3 g20 g21 g22 g23 b2T 36 (zpvScale (-1) nS1) 0 1 3 &&
+          checkShared7ZP l3_6 g20 g21 g22 g23 b2T 36 nS2 0 2 3 g30 g31 g32 g33 b3T 48 (zpvScale (-1) nS2) 0 2 3
+
+        let l5 := genList4 5
+        mirOk && sharedOk &&
+        checkTetVolume10ZP l5 g00 g01 g02 g03 b0T 81 lamNum lamDen &&
+        checkTetVolume10ZP l5 g10 g11 g12 g13 b1T 27 lamNum lamDen &&
+        checkTetVolume10ZP l5 g20 g21 g22 g23 b2T 36 lamNum lamDen &&
+        checkTetVolume10ZP l5 g30 g31 g32 g33 b3T 48 lamNum lamDen
+      | none, _, _, _ => false
+      | some _, none, _, _ => false
+      | some _, some _, none, _ => false
+      | some _, some _, some _, none => false
+"))
+
+  (hidden lean-ico-verify-fn-src)
+  (defn lean-ico-verify-fn-src []
+    (String.copy "def verifyFullIcosahedronRefutation : Bool :=
+  let planesT := mkBTree 6 c36Planes
+  let vertsOnly := c36Verts36.map (fun (pt, _, _, _) => pt)
+  let incsOnly  := c36Verts36.map (fun (_, f0, f1, f2) => (f0, f1, f2))
+  let vertsT  := mkBTree 7 vertsOnly
+  let incT    := mkBTree 7 incsOnly
+  let dofPtsT := mkBTree 9 c36DofPts175
+  let uT      := mkBTree 9 c36UFem175
+  if !(Nat.beq c36Planes.length 20) || !(Nat.beq c36Verts36.length 36) ||
+     !(Nat.beq c36DofPts175.length 175) || !(Nat.beq c36UFem175.length 175) ||
+     !(checkVert36 planesT c36Scale c36Verts36) ||
+     !(checkFaceCycles20 incT c36Cycles20 0 0 0 0) then false
+  else
+    match evalAllTets vertsT dofPtsT uT 175 c36LcmDet (flattenCycleTets c36Cycles20) c36Tets68 with
+    | none => false
+    | some (vol6Sum, qK, qM) =>
+      if !(intEqB vol6Sum (6 * c36VolInt)) || intLeB qK 0 || intLeB qM 0 then false
+      else if !(verifyIcosahedronBartaZP icoBartaW372 icoPts372 icoMap0 icoMap1 icoMap2 icoMap3 3901 1000) then false
+      else
+        let dqm : Int := c36LcmDet * qM
+        let bigB : Int := 9 * (1000 * 1000 * 1000) * (qK * qK * qK) * (c36VolInt * c36VolInt)
+        let bigA : Int := 400 * (3901 * 3901 * 3901) * (dqm * dqm * dqm)
+        zpPosB (2 * bigA - bigB, 3 * bigA)
+"))
+
+  ;; Build complete `LeanDoc` for `IcosahedronSuboptimal.lean` (`0` imports, `0` axioms!)
+  (defn build-icosahedron-proof-doc []
+    (let [doc   (LeanDoc.new)
+          a60   (FaberKrahn.witness-c36-planes)
+          sd    (FaberKrahn.witness-c36-scale)
+          uf175 (FaberKrahn.witness-c36-ufem175)
+          wb372 (FaberKrahn.witness-ico-barta372)
+          mdefs (FaberKrahn.format-lean-f20-defs &a60 sd)]
+      (do
+        (LeanDoc.add-comment! &doc "IcosahedronSuboptimal.lean — Emitted via carp-faber-krahn + carp-lean (ZERO imports, ZERO axioms!)")
+        (LeanDoc.add-comment! &doc "Proves in pure constructive Martin-Lof type theory over Z and Z[phi] (phi^2 = phi + 1)")
+        (LeanDoc.add-comment! &doc "that Plato's Regular Icosahedron (F = 20) does NOT minimize lam1(P) * |P|^(2/3)")
+        (LeanDoc.add-comment! &doc "among 20-face convex polyhedra in R^3.")
+        (LeanDoc.add-raw! &doc "set_option maxRecDepth 200000\nset_option maxHeartbeats 16000000\n")
+        (LeanDoc.open-namespace! &doc "PlatoIcosahedronSuboptimal")
+        (LeanDoc.add-raw! &doc &(lean-ico-prelude-src))
+        (LeanDoc.add-def! &doc "c36Scale"     "Int"      &(LeanEmit.fmt-int sd))
+        (LeanDoc.add-def! &doc "c36Planes"    "List IV3" &(fmt-planes20-list-lean &a60))
+        (LeanDoc.add-raw! &doc &mdefs)
+        (LeanDoc.add-def! &doc "c36UFem175"   "List Int" &(fmt-int-list-lean &uf175))
+        (LeanDoc.add-def! &doc "icoBartaW372" "List Int" &(fmt-long-list-lean &wb372))
+        (LeanDoc.add-raw! &doc &(lean-ico-verify-fn-src))
+        (LeanDoc.add-theorem! &doc
+          "plato_icosahedron_spectrally_suboptimal_qed"
+          "verifyFullIcosahedronRefutation = true"
+          "rfl"
+          true)
+        (LeanDoc.close-namespace! &doc)
+        doc)))
+
+  (defn emit-and-verify-icosahedron-proof! [lean-path]
+    (let [doc (build-icosahedron-proof-doc)]
+      (LeanDoc.verify! &doc lean-path)))
 )

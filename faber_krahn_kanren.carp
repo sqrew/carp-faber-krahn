@@ -40,14 +40,20 @@
         (kanren-fact! &kb (f8-family d3d-capped-antiprism     D3d trivalent    2 0 6 0))
         (kanren-fact! &kb (f8-family d2d-snub-8hedron         D2d trivalent    0 4 4 0))
 
+        ;; Known F = 20 candidate architectures: (f20-family <name> <sym> <vertex-valence> <f3> <f4> <f5> <f6>)
+        (kanren-fact! &kb (f20-family plato-regular-icosahedron Ih  five-valent 20 0  0  0))
+        (kanren-fact! &kb (f20-family th-pyritohedral-20hedron  Th  trivalent    0 6  0 14))
+        (kanren-fact! &kb (f20-family d6h-c36-fullerene         D6h trivalent    0 0 12  8))
+        (kanren-fact! &kb (f20-family d2h-c36-fullerene         D2h trivalent    0 0 12  8))
+
         ;; 64-bit clp(FD) Euler-Steinitz face-degree equation for simple polyhedra with k <= 6:
         ;;   f3 + f4 + f5 + f6 = ?f   AND   3*f3 + 2*f4 + f5 = 12
         (kanren-rule! &kb (simple-face-spectrum ?f ?f3 ?f4 ?f5 ?f6) :-
-          (fd-in ?f  4 20)
+          (fd-in ?f  4 24)
           (fd-in ?f3 0 12)
           (fd-in ?f4 0 12)
           (fd-in ?f5 0 12)
-          (fd-in ?f6 0 16)
+          (fd-in ?f6 0 20)
           (fd-in ?s34   0 24)
           (fd-in ?s345  0 24)
           (fd-in ?two3  0 24)
@@ -69,6 +75,18 @@
           (== ?f3 0)
           (== ?f6 0)
           (simple-face-spectrum 8 ?f3 ?f4 ?f5 ?f6))
+
+        ;; Fullerene (triangle-free f3 = 0 & quadrangle-free f4 = 0) simple F = 20 proof rule!
+        ;; Uniquely forces (0 0 12 8) = C_36 Fullerene (12 pentagons + 8 hexagons, V=36, E=54)!
+        (kanren-rule! &kb (fullerene-f20-spectrum ?f3 ?f4 ?f5 ?f6) :-
+          (== ?f3 0)
+          (== ?f4 0)
+          (simple-face-spectrum 20 ?f3 ?f4 ?f5 ?f6))
+
+        ;; Pruned trivalent F = 20 challenger rule (excludes 5-valent Regular Icosahedron)
+        (kanren-rule! &kb (f20-challenger-chamber ?arch ?sym ?f3 ?f4 ?f5 ?f6) :-
+          (f20-family ?arch ?sym trivalent ?f3 ?f4 ?f5 ?f6)
+          (simple-face-spectrum 20 ?f3 ?f4 ?f5 ?f6))
 
         ;; Simple F = 8 challenger chamber: prunes four-valent Octahedron, verifies clp(FD) Euler-Steinitz,
         ;; and attaches continuous Param intervals for p-FEM shape optimization!
@@ -105,6 +123,37 @@
   (defn prove-unique-round-f8-spectrum [kb]
     (let [sols (kanren-run kb 10 [?f3 ?f4 ?f5 ?f6]
                  (maximally-round-f8-spectrum ?f3 ?f4 ?f5 ?f6))
+          out  (the (Array String) [])]
+      (do
+        (for [i 0 (Array.length &sols)]
+          (Array.push-back! &out @(KanrenSolution.sexp (Array.unsafe-nth &sols i))))
+        out)))
+
+  ;; Enumerate all valid (f3 f4 f5 f6) face-degree spectra of simple 20-hedra (k <= 6) via clp(FD)!
+  (defn enumerate-f20-simple-spectra [kb]
+    (let [sols (kanren-run kb 32 [?f3 ?f4 ?f5 ?f6]
+                 (simple-face-spectrum 20 ?f3 ?f4 ?f5 ?f6))
+          out  (the (Array String) [])]
+      (do
+        (for [i 0 (Array.length &sols)]
+          (Array.push-back! &out @(KanrenSolution.sexp (Array.unsafe-nth &sols i))))
+        out)))
+
+  ;; Prove via clp(FD) that a triangle-free (f3=0) & quadrangle-free (f4=0) simple 20-hedron
+  ;; MUST have face spectrum (0 0 12 8) (C_36 Fullerene: 12 pentagons + 8 hexagons, V=36, E=54)!
+  (defn prove-unique-fullerene-f20-spectrum [kb]
+    (let [sols (kanren-run kb 10 [?f3 ?f4 ?f5 ?f6]
+                 (fullerene-f20-spectrum ?f3 ?f4 ?f5 ?f6))
+          out  (the (Array String) [])]
+      (do
+        (for [i 0 (Array.length &sols)]
+          (Array.push-back! &out @(KanrenSolution.sexp (Array.unsafe-nth &sols i))))
+        out)))
+
+  ;; Query pruned trivalent F = 20 challenger architectures (5-valent Regular Icosahedron excluded)
+  (defn query-f20-challengers [kb]
+    (let [sols (kanren-run kb 10 [?arch ?sym ?f3 ?f4 ?f5 ?f6]
+                 (f20-challenger-chamber ?arch ?sym ?f3 ?f4 ?f5 ?f6))
           out  (the (Array String) [])]
       (do
         (for [i 0 (Array.length &sols)]

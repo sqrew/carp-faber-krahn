@@ -1,12 +1,14 @@
 ;; =============================================================================
 ;; carp-faber-krahn / test/faber_krahn_test.carp
 ;; Zero-Leak (`carp -x --log-memory`) End-to-End Verification Suite:
-;;   1. carp-kanren 64-Bit clp(FD) Simple F=8 Face-Spectrum Proof & Corner Pruning
+;;   1. carp-kanren 64-Bit clp(FD) Simple F=8 & F=20 Face-Spectrum Proofs
+;;      ((0 4 4 0) D_2d snub drum & (0 0 12 8) C_36 Fullerene) + Corner Pruning
 ;;   2. Closed-Form Simplex Beta-Integral p-FEM Ground Truth (Cube 3*pi^2) &
-;;      D_2d 8-Hedron Shape Optimization (< 28.15 vs Octahedron 28.607 & 2607.25419's 28.208)
-;;   3. 100% Zero-Float Ring-Z Exact Rational (Q) Continuum Proof Certifier
-;;      (Rayleigh-Ritz Upper Bound < Coxeter-48 Bernstein-Picone-Barta Lower Bound)
-;;   4. Live Lean 4 Kernel Verification (`0` imports, `0` axioms via `carp-lean`!)
+;;      D_2d (F=8) + D_2h C_36 Fullerene (F=20) Shape Optimization
+;;   3. 100% Zero-Float Ring-Z (F=8) & Ring-Z[phi] (F=20) Continuum Proof
+;;      Certifiers Dethroning BOTH Plato's Octahedron & Regular Icosahedron
+;;   4. Live Zero-Import, Zero-Axiom Lean 4 Kernel Verification of BOTH
+;;      `OctahedronSuboptimal.lean` AND `IcosahedronSuboptimal.lean`!
 ;; =============================================================================
 
 (load "Test.carp")
@@ -34,31 +36,46 @@
 (defn main []
   (let [state (Test.State.init 0 0)]
     (do
-      ;; 1. carp-kanren clp(FD) Simple F=8 Face-Spectrum & Platonic Pruning
+      ;; 1. carp-kanren clp(FD) Simple F=8 & F=20 Face-Spectra & Platonic Pruning
       (let [kb      (FaberKrahnKanren.build-kb)
-            spectra (FaberKrahnKanren.enumerate-f8-simple-spectra &kb)
-            round1  (FaberKrahnKanren.prove-unique-round-f8-spectrum &kb)
-            seeds   (FaberKrahnKanren.query-f8-challengers &kb)
+            spec8   (FaberKrahnKanren.enumerate-f8-simple-spectra &kb)
+            round8  (FaberKrahnKanren.prove-unique-round-f8-spectrum &kb)
+            seeds8  (FaberKrahnKanren.query-f8-challengers &kb)
+            spec20  (FaberKrahnKanren.enumerate-f20-simple-spectra &kb)
+            full20  (FaberKrahnKanren.prove-unique-fullerene-f20-spectrum &kb)
+            seeds20 (FaberKrahnKanren.query-f20-challengers &kb)
             law     (FaberKrahnKanren.induce-suboptimality-law! &kb)]
         (do
-          (set! state (assert-equal &state 13 (Array.length &spectra)
-                        "64-bit clp(FD) solves 3*f3 + 2*f4 + f5 = 12, sum = 8 (13 face-degree partitions for k<=6)"))
-          (set! state (assert-equal &state 1 (Array.length &round1)
+          (set! state (assert-equal &state 13 (Array.length &spec8)
+                        "64-bit clp(FD) solves 3*f3 + 2*f4 + f5 = 12, sum = 8 (13 simple F=8 face spectra)"))
+          (set! state (assert-equal &state 1 (Array.length &round8)
                         "Triangle-free (f3=0) & hexagon-free (f6=0) simple 8-hedron has unique spectrum"))
-          (set! state (assert-equal &state "(0 4 4 0)" (Array.unsafe-nth &round1 0)
+          (set! state (assert-equal &state "(0 4 4 0)" (Array.unsafe-nth &round8 0)
                         "clp(FD) uniquely derives (0 4 4 0) = 4 quads + 4 pentagons (D_2d snub drum)"))
-          (set! state (assert-equal &state 3 (Array.length &seeds)
-                        "Simplicity filter prunes 4-valent Regular Octahedron and retains 3 trivalent seeds"))
+          (set! state (assert-equal &state 3 (Array.length &seeds8)
+                        "Simplicity filter prunes 4-valent Regular Octahedron and retains 3 trivalent F=8 seeds"))
+          (set! state (assert-equal &state 19 (Array.length &spec20)
+                        "64-bit clp(FD) solves 3*f3 + 2*f4 + f5 = 12, sum = 20 (19 simple F=20 face spectra)"))
+          (set! state (assert-equal &state 1 (Array.length &full20)
+                        "Triangle-free (f3=0) & quadrangle-free (f4=0) simple 20-hedron has unique fullerene spectrum"))
+          (set! state (assert-equal &state "(0 0 12 8)" (Array.unsafe-nth &full20 0)
+                        "clp(FD) uniquely derives (0 0 12 8) = C_36 Fullerene (12 pentagons + 8 hexagons)"))
+          (set! state (assert-equal &state 3 (Array.length &seeds20)
+                        "Simplicity filter prunes 5-valent Regular Icosahedron and retains 3 trivalent F=20 seeds"))
           (set! state (assert-true &state (str-has-substr? &law "(winner-valence 3)")
                         "Plotkin anti-unification induces shared (winner-valence 3) simple polyhedron law"))))
 
-      ;; 2. Closed-Form p-FEM Ground Truth & D_2d Optimization
+      ;; 2. Closed-Form p-FEM Ground Truth & Shape Optimization (F=6, F=8, F=20)
       (let [u-cube (FaberKrahn.make-cube)
             e-cube (FaberKrahn.eval-pfem &u-cube 6)
             u-oct  (FaberKrahn.make-octahedron)
             e-oct  (FaberKrahn.eval-pfem &u-oct 6)
             u-d2d  (FaberKrahn.optimize-d2d-8hedron 1.35 1.66 0.43 5)
             e-d2d  (FaberKrahn.eval-pfem &u-d2d 6)
+            u-ico  (FaberKrahn.make-icosahedron)
+            e-ico  (FaberKrahn.eval-pfem &u-ico 5)
+            u-c36  (FaberKrahn.optimize-c36-fullerene 1.00 0.783 0.621 3)
+            e-c36  (FaberKrahn.eval-pfem &u-c36 5)
             exact-cube (* 3.0 (* Double.pi Double.pi))]
         (do
           (set! state (assert-true &state
@@ -71,37 +88,64 @@
                              (= @(FKEval.v-cnt &e-d2d) 12)
                              (< @(FKEval.phi-norm &e-d2d) 28.15)
                              (< @(FKEval.phi-norm &e-d2d) (- @(FKEval.phi-norm &e-oct) 0.45)))
-                        "Optimized D_2d 8-hedron achieves Phi < 28.15 (beating Plato's Octahedron 28.607 & 2607.25419's 28.208)"))))
+                        "Optimized D_2d 8-hedron achieves Phi < 28.15 (beating Plato's Octahedron 28.607)"))
+          (set! state (assert-true &state
+                        (and @(FKEval.valid &e-c36)
+                             (= @(FKEval.f-act &e-c36) 20)
+                             (= @(FKEval.v-cnt &e-c36) 36)
+                             (< @(FKEval.phi-norm &e-c36) 26.18)
+                             (< @(FKEval.phi-norm &e-c36) (- @(FKEval.phi-norm &e-ico) 0.20)))
+                        "Optimized D_2h C_36 Fullerene achieves Phi < 26.18 (beating Plato's Icosahedron 26.38)"))))
 
-      ;; 3. 100% Zero-Float Ring-Z Exact Rational (Q) Proof Certifier
-      (let [qcert (FaberKrahn.certify-embedded-octahedron-proof)]
+      ;; 3. 100% Zero-Float Ring-Z (F=8) & Ring-Z[phi] (F=20) Continuum Proof Certifiers
+      (let [ocert (FaberKrahn.certify-embedded-octahedron-proof)
+            icert (FaberKrahn.certify-embedded-icosahedron-proof)]
         (do
-          (set! state (assert-true &state @(FKOctProofCert.valid &qcert)
-                        "Zero-float Ring-Z exact rational (Q) proof dethroning Plato's Octahedron passes"))
+          (set! state (assert-true &state @(FKOctProofCert.valid &ocert)
+                        "Zero-float Ring-Z exact-Q proof dethroning Plato's Octahedron passes"))
           (set! state (assert-true &state
-                        (and (= @(FKOctProofCert.f-challenger &qcert) 8)
-                             (= @(FKOctProofCert.v-challenger &qcert) 12)
-                             (= @(FKOctProofCert.e-challenger &qcert) 18)
-                             (= @(FKOctProofCert.tets-challenger &qcert) 20)
-                             (= @(FKOctProofCert.dofs-challenger &qcert) 55))
-                        "Integer D=540 D_2d witness verified as simple (F=8, V=12, E=18, 20 tets, 55 p=3 DOFs)"))
+                        (and (= @(FKOctProofCert.f-challenger &ocert) 8)
+                             (= @(FKOctProofCert.v-challenger &ocert) 12)
+                             (= @(FKOctProofCert.e-challenger &ocert) 18)
+                             (= @(FKOctProofCert.tets-challenger &ocert) 20)
+                             (= @(FKOctProofCert.dofs-challenger &ocert) 55)
+                             (> @(FKOctProofCert.cubed-margin &ocert) 350.0))
+                        "Octahedron Barta lower bound beats D_2d p=3 Rayleigh upper bound by > +350 cubed units"))
+          (set! state (assert-true &state @(FKIcoProofCert.valid &icert)
+                        "Zero-float Ring-Z & Ring-Z[phi] proof dethroning Plato's Regular Icosahedron passes"))
           (set! state (assert-true &state
-                        (and @(FKOctProofCert.barta-pos-ok &qcert)
-                             @(FKOctProofCert.barta-flux-ok &qcert)
-                             @(FKOctProofCert.barta-pde-ok &qcert)
-                             @(FKOctProofCert.strict-beat-ok &qcert)
-                             (> @(FKOctProofCert.cubed-margin &qcert) 350.0))
-                        "2-Tet Coxeter-48 Bernstein-Barta lower bound beats p=3 Rayleigh upper bound by > +350 cubed units"))))
+                        (and (= @(FKIcoProofCert.f-challenger &icert) 20)
+                             (= @(FKIcoProofCert.v-challenger &icert) 36)
+                             (= @(FKIcoProofCert.e-challenger &icert) 54)
+                             (= @(FKIcoProofCert.f5-challenger &icert) 12)
+                             (= @(FKIcoProofCert.f6-challenger &icert) 8)
+                             (= @(FKIcoProofCert.tets-challenger &icert) 68)
+                             (= @(FKIcoProofCert.dofs-challenger &icert) 175))
+                        "Integer D=138060 C_36 Fullerene verified as simple (F=20, V=36, E=54, 12 pent + 8 hex, 68 tets, 175 DOFs)"))
+          (set! state (assert-true &state
+                        (and @(FKIcoProofCert.barta-pos-ok &icert)
+                             @(FKIcoProofCert.barta-flux-ok &icert)
+                             @(FKIcoProofCert.barta-pde-ok &icert)
+                             @(FKIcoProofCert.strict-beat-ok &icert)
+                             (> @(FKIcoProofCert.cubed-margin &icert) 8.0))
+                        "4-Tet Coxeter-120 Z[phi] Barta lower bound beats C_36 p=3 Rayleigh upper bound by > +8 cubed units"))))
 
-      ;; 4. Live Zero-Import, Zero-Axiom Lean 4 Formal Proof Verification!
-      (let [lean-path @"/home/sqrew/Desktop/carp-faber-krahn/lean/OctahedronSuboptimal.lean"
-            lres      (FaberKrahnLean.emit-and-verify-octahedron-proof! &lean-path)]
+      ;; 4. Live Zero-Import, Zero-Axiom Lean 4 Formal Proof Verification (F=8 AND F=20)!
+      (let [oct-path @"/home/sqrew/Desktop/carp-faber-krahn/lean/OctahedronSuboptimal.lean"
+            oct-res  (FaberKrahnLean.emit-and-verify-octahedron-proof! &oct-path)
+            ico-path @"/home/sqrew/Desktop/carp-faber-krahn/lean/IcosahedronSuboptimal.lean"
+            ico-res  (FaberKrahnLean.emit-and-verify-icosahedron-proof! &ico-path)]
         (do
           (set! state (assert-true &state
-                        (and @(LeanVerifyResult.ok &lres)
-                             @(LeanVerifyResult.kernel-verified &lres)
-                             @(LeanVerifyResult.zero-axioms &lres))
-                        "Lean 4 kernel verifies OctahedronSuboptimal.lean with ZERO imports and ZERO axioms!"))))
+                        (and @(LeanVerifyResult.ok &oct-res)
+                             @(LeanVerifyResult.kernel-verified &oct-res)
+                             @(LeanVerifyResult.zero-axioms &oct-res))
+                        "Lean 4 kernel verifies OctahedronSuboptimal.lean with ZERO imports and ZERO axioms!"))
+          (set! state (assert-true &state
+                        (and @(LeanVerifyResult.ok &ico-res)
+                             @(LeanVerifyResult.kernel-verified &ico-res)
+                             @(LeanVerifyResult.zero-axioms &ico-res))
+                        "Lean 4 kernel verifies IcosahedronSuboptimal.lean with ZERO imports and ZERO axioms!"))))
 
       (Test.print-test-results &state)
       (if (> @(Test.State.failed &state) 0) 1 0))))

@@ -45,6 +45,30 @@
   cubed-margin    Double
 ])
 
+;; Zero-float Ring-Z & Ring-Z[phi] exact proof certificate dethroning Plato's Regular Icosahedron (F = 20)
+(deftype FKIcoProofCert [
+  valid           Bool
+  f-challenger    Int
+  v-challenger    Int
+  e-challenger    Int
+  tets-challenger Int
+  dofs-challenger Int
+  f5-challenger   Int
+  f6-challenger   Int
+  barta-pos-ok    Bool
+  barta-flux-ok   Bool
+  barta-pde-ok    Bool
+  strict-beat-ok  Bool
+  challenger-vol  Double
+  challenger-lam  Double
+  challenger-phi  Double
+  challenger-cub  Double
+  ico-lam-lo      Double
+  ico-phi-lo      Double
+  ico-cub-lo      Double
+  cubed-margin    Double
+])
+
 (defmodule FaberKrahn
   (deftemplate c-dbl-ptr (Fn [(Ref (Array Double))] (Ptr Double))
     "double* $NAME(Array* a)"
@@ -93,6 +117,38 @@
   (deftemplate c-fmt-lean-mesh-defs (Fn [(Ptr Int) Int (Ptr CChar) Int] Int)
     "int $NAME(int* a_flat, int scale_d, char* out_buf, int cap)"
     "$DECL { return fk_format_lean_mesh_defs_c(a_flat, scale_d, out_buf, cap); }")
+
+  (deftemplate c-opt-c36 (Fn [Double Double Double Int (Ptr Double)] Int)
+    "int $NAME(double hz0, double r_sh0, double z_sh0, int deg_p, double* out_u60)"
+    "$DECL { return fk_optimize_c36_c(hz0, r_sh0, z_sh0, deg_p, out_u60); }")
+
+  (deftemplate c-certify-ico-suboptimal (Fn [(Ptr Int) Int Int (Ptr Int) (Ptr Long) Int Int (Ptr Int) (Ptr Double)] Int)
+    "int $NAME(int* a_flat, int scale_d, int q_unit, int* u_fem175, int64_t* w_barta372, int lam_ico_num, int lam_ico_den, int* out_i, double* out_d)"
+    "$DECL { return fk_certify_icosahedron_suboptimal_c(a_flat, scale_d, q_unit, u_fem175, w_barta372, lam_ico_num, lam_ico_den, out_i, out_d); }")
+
+  (deftemplate c-witness-c36-scale (Fn [] Int)
+    "int $NAME(void)"
+    "$DECL { return FK_WITNESS_C36_D; }")
+
+  (deftemplate c-witness-c36-qunit (Fn [] Int)
+    "int $NAME(void)"
+    "$DECL { return FK_WITNESS_C36_QUNIT; }")
+
+  (deftemplate c-copy-witness-c36-planes (Fn [(Ptr Int)] ())
+    "void $NAME(int* dst)"
+    "$DECL { memcpy(dst, FK_WITNESS_C36_A, 20 * 3 * sizeof(int)); }")
+
+  (deftemplate c-copy-witness-c36-ufem (Fn [(Ptr Int)] ())
+    "void $NAME(int* dst)"
+    "$DECL { memcpy(dst, FK_WITNESS_C36_UFEM175, 175 * sizeof(int)); }")
+
+  (deftemplate c-copy-witness-ico-barta (Fn [(Ptr Long)] ())
+    "void $NAME(int64_t* dst)"
+    "$DECL { memcpy(dst, FK_WITNESS_ICO_BARTA372, 372 * sizeof(int64_t)); }")
+
+  (deftemplate c-fmt-lean-f20-defs (Fn [(Ptr Int) Int (Ptr CChar) Int] Int)
+    "int $NAME(int* a_flat, int scale_d, char* out_buf, int cap)"
+    "$DECL { return fk_format_lean_f20_defs_c(a_flat, scale_d, out_buf, cap); }")
 
   ;; Evaluate H-polyhedron { U_i . x <= 1 } (`u-dual` has length `3 * F`) with degree-`deg-p` p-FEM
   (defn eval-pfem [u-dual deg-p]
@@ -166,6 +222,77 @@
           @(Array.unsafe-nth &par4 1)
           @(Array.unsafe-nth &par4 2))
         (make-d2d-8hedron 1.0 b1-init a2-init b2-init))))
+
+  ;; Plato's Regular Icosahedron (F = 20 equilateral triangles, V = 12 5-valent vertices)
+  (defn make-icosahedron []
+    (let [gold (* 0.5 (+ 1.0 (Double.sqrt 5.0)))
+          invg (/ 1.0 gold)
+          out  (the (Array Double) [])]
+      (do
+        (for [ix 0 2]
+          (for [iy 0 2]
+            (for [iz 0 2]
+              (let [sx (if (= ix 0) -1.0 1.0)
+                    sy (if (= iy 0) -1.0 1.0)
+                    sz (if (= iz 0) -1.0 1.0)]
+                (do
+                  (Array.push-back! &out sx)
+                  (Array.push-back! &out sy)
+                  (Array.push-back! &out sz))))))
+        (for [i1 0 2]
+          (for [i2 0 2]
+            (let [s1 (if (= i1 0) -1.0 1.0)
+                  s2 (if (= i2 0) -1.0 1.0)]
+              (do
+                (Array.push-back! &out 0.0)         (Array.push-back! &out (* s1 gold)) (Array.push-back! &out (* s2 invg))
+                (Array.push-back! &out (* s2 invg)) (Array.push-back! &out 0.0)         (Array.push-back! &out (* s1 gold))
+                (Array.push-back! &out (* s1 gold)) (Array.push-back! &out (* s2 invg)) (Array.push-back! &out 0.0)))))
+        out)))
+
+  ;; D_6h / D_2h C_36 Fullerene 20-Hedron (12 pentagons + 8 hexagons, V = 36, E = 54)
+  (defn make-c36-fullerene [hz r-sh z-sh]
+    (let [s3-2 (* 0.5 (Double.sqrt 3.0))
+          ax   0.5
+          ay   s3-2
+          bx   (* r-sh s3-2)
+          by   (* r-sh 0.5)
+          out  [0.0 0.0 hz  0.0 0.0 (- 0.0 hz)  1.0 0.0 0.0  -1.0 0.0 0.0]]
+      (do
+        (for [ix 0 2]
+          (for [iy 0 2]
+            (let [sx (if (= ix 0) -1.0 1.0)
+                  sy (if (= iy 0) -1.0 1.0)]
+              (do
+                (Array.push-back! &out (* sx ax))
+                (Array.push-back! &out (* sy ay))
+                (Array.push-back! &out 0.0)))))
+        (for [iy 0 2]
+          (for [iz 0 2]
+            (let [sy (if (= iy 0) -1.0 1.0)
+                  sz (if (= iz 0) -1.0 1.0)]
+              (do
+                (Array.push-back! &out 0.0)
+                (Array.push-back! &out (* sy r-sh))
+                (Array.push-back! &out (* sz z-sh))))))
+        (for [ix 0 2]
+          (for [iy 0 2]
+            (for [iz 0 2]
+              (let [sx (if (= ix 0) -1.0 1.0)
+                    sy (if (= iy 0) -1.0 1.0)
+                    sz (if (= iz 0) -1.0 1.0)]
+                (do
+                  (Array.push-back! &out (* sx bx))
+                  (Array.push-back! &out (* sy by))
+                  (Array.push-back! &out (* sz z-sh)))))))
+        out)))
+
+  ;; Optimize D_2h C_36 Fullerene (20 faces, 36 vertices) using p-FEM degree `deg-p`
+  (defn optimize-c36-fullerene [hz-init r-sh-init z-sh-init deg-p]
+    (let [u60 (Array.replicate 60 &0.0)
+          ok  (c-opt-c36 hz-init r-sh-init z-sh-init deg-p (c-dbl-ptr &u60))]
+      (if (> ok 0)
+        u60
+        (make-c36-fullerene hz-init r-sh-init z-sh-init))))
 
   ;; Accessors for embedded exact-integer proof witnesses
   (defn witness-d2d8-scale []
@@ -251,4 +378,96 @@
          @(FKOctProofCert.oct-cub-lo cert)
          @(FKOctProofCert.oct-phi-lo cert)
          @(FKOctProofCert.cubed-margin cert)))
+
+  ;; Accessors & Zero-Float Ring-Z / Ring-Z[phi] Certifier for F = 20 (Plato's Regular Icosahedron)
+  (defn witness-c36-scale []
+    (c-witness-c36-scale))
+
+  (defn witness-c36-qunit []
+    (c-witness-c36-qunit))
+
+  (defn witness-c36-planes []
+    (let [arr (Array.replicate 60 &0)]
+      (do
+        (c-copy-witness-c36-planes (c-int-ptr &arr))
+        arr)))
+
+  (defn witness-c36-ufem175 []
+    (let [arr (Array.replicate 175 &0)]
+      (do
+        (c-copy-witness-c36-ufem (c-int-ptr &arr))
+        arr)))
+
+  (defn witness-ico-barta372 []
+    (let [arr (Array.replicate 372 &0l)]
+      (do
+        (c-copy-witness-ico-barta (c-long-ptr &arr))
+        arr)))
+
+  (defn format-lean-f20-defs [a-planes scale-d]
+    (let [cap 65536
+          buf (Array.replicate cap &(Char.from-int 0))
+          ptr (c-char-buf-ptr &buf)
+          ok  (if (= (Array.length a-planes) 60)
+                (c-fmt-lean-f20-defs (c-int-ptr a-planes) scale-d ptr cap)
+                0)]
+      (if (> ok 0)
+        (String.from-cstr ptr)
+        @"")))
+
+  (defn certify-icosahedron-suboptimal [a-planes scale-d q-unit u-fem175 w-barta372 lam-ico-num lam-ico-den]
+    (let [oi (Array.replicate 12 &0)
+          od (Array.replicate 10 &0.0)
+          ok (if (and (= (Array.length a-planes) 60)
+                      (and (= (Array.length u-fem175) 175)
+                           (= (Array.length w-barta372) 372)))
+               (c-certify-ico-suboptimal
+                 (c-int-ptr a-planes) scale-d q-unit (c-int-ptr u-fem175) (c-long-ptr w-barta372)
+                 lam-ico-num lam-ico-den (c-int-ptr &oi) (c-dbl-ptr &od))
+               0)]
+      (FKIcoProofCert.init
+        (> ok 0)
+        @(Array.unsafe-nth &oi 0)
+        @(Array.unsafe-nth &oi 1)
+        @(Array.unsafe-nth &oi 2)
+        @(Array.unsafe-nth &oi 3)
+        @(Array.unsafe-nth &oi 4)
+        @(Array.unsafe-nth &oi 9)
+        @(Array.unsafe-nth &oi 10)
+        (> @(Array.unsafe-nth &oi 5) 0)
+        (> @(Array.unsafe-nth &oi 6) 0)
+        (> @(Array.unsafe-nth &oi 7) 0)
+        (> @(Array.unsafe-nth &oi 8) 0)
+        @(Array.unsafe-nth &od 0)
+        @(Array.unsafe-nth &od 1)
+        @(Array.unsafe-nth &od 2)
+        @(Array.unsafe-nth &od 3)
+        @(Array.unsafe-nth &od 4)
+        @(Array.unsafe-nth &od 5)
+        @(Array.unsafe-nth &od 6)
+        @(Array.unsafe-nth &od 7))))
+
+  (defn certify-embedded-icosahedron-proof []
+    (let [ap (witness-c36-planes)
+          sd (witness-c36-scale)
+          qu (witness-c36-qunit)
+          uf (witness-c36-ufem175)
+          wb (witness-ico-barta372)]
+      (certify-icosahedron-suboptimal &ap sd qu &uf &wb 3901 1000)))
+
+  (defn format-ico-proof-cert [cert]
+    (fmt "[Exact-Z[phi] Proof | valid=%s] Challenger C_36* (F=%d V=%d E=%d f5=%d f6=%d Tets=%d DOFs=%d): Phi <= %.6f (lam^3*Vol^2 <= %.4f) < %.4f <= lam^3*Vol^2 (Phi >= %.6f) Plato Icosahedron [Margin = +%.4f!]"
+         (if @(FKIcoProofCert.valid cert) "true" "false")
+         @(FKIcoProofCert.f-challenger cert)
+         @(FKIcoProofCert.v-challenger cert)
+         @(FKIcoProofCert.e-challenger cert)
+         @(FKIcoProofCert.f5-challenger cert)
+         @(FKIcoProofCert.f6-challenger cert)
+         @(FKIcoProofCert.tets-challenger cert)
+         @(FKIcoProofCert.dofs-challenger cert)
+         @(FKIcoProofCert.challenger-phi cert)
+         @(FKIcoProofCert.challenger-cub cert)
+         @(FKIcoProofCert.ico-cub-lo cert)
+         @(FKIcoProofCert.ico-phi-lo cert)
+         @(FKIcoProofCert.cubed-margin cert)))
 )

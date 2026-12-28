@@ -26,8 +26,10 @@
  * PART 1: Minimal Unsigned Zero-Float Multi-Limb Integer (`FKBigU`, base 2^32)
  *         for Exact 300-Bit Cross-Multiplied Cubed Eigenvalue Comparisons
  * ---------------------------------------------------------------------------- */
+#define FK_BIG_LIMBS 48
+
 typedef struct {
-    uint32_t d[24];
+    uint32_t d[FK_BIG_LIMBS];
     int len;
 } FKBigU;
 
@@ -51,20 +53,55 @@ static inline void fkbu_from_u128(FKBigU* a, unsigned __int128 v) {
     fkbu_trim(a);
 }
 
+static inline void fkbu_add(FKBigU* out, const FKBigU* a, const FKBigU* b) {
+    FKBigU r;
+    fkbu_zero(&r);
+    int ml = (a->len > b->len) ? a->len : b->len;
+    uint64_t carry = 0;
+    for (int i = 0; (i < ml || carry != 0) && i < FK_BIG_LIMBS; i++) {
+        uint64_t va = (i < a->len) ? (uint64_t)a->d[i] : 0ULL;
+        uint64_t vb = (i < b->len) ? (uint64_t)b->d[i] : 0ULL;
+        uint64_t s = va + vb + carry;
+        r.d[i] = (uint32_t)(s & 0xFFFFFFFFULL);
+        carry = s >> 32;
+        r.len = i + 1;
+    }
+    fkbu_trim(&r);
+    *out = r;
+}
+
+/* Assumes a >= b */
+static inline void fkbu_sub(FKBigU* out, const FKBigU* a, const FKBigU* b) {
+    FKBigU r;
+    fkbu_zero(&r);
+    int64_t borrow = 0;
+    for (int i = 0; i < a->len && i < FK_BIG_LIMBS; i++) {
+        int64_t va = (int64_t)a->d[i];
+        int64_t vb = (i < b->len) ? (int64_t)b->d[i] : 0;
+        int64_t diff = va - vb - borrow;
+        if (diff < 0) { diff += ((int64_t)1 << 32); borrow = 1; }
+        else { borrow = 0; }
+        r.d[i] = (uint32_t)diff;
+    }
+    r.len = a->len;
+    fkbu_trim(&r);
+    *out = r;
+}
+
 static inline void fkbu_mul(FKBigU* out, const FKBigU* a, const FKBigU* b) {
     FKBigU r;
     fkbu_zero(&r);
     if (a->len == 0 || b->len == 0) { *out = r; return; }
     for (int i = 0; i < a->len; i++) {
         uint64_t carry = 0;
-        for (int j = 0; j < b->len && (i + j) < 24; j++) {
+        for (int j = 0; j < b->len && (i + j) < FK_BIG_LIMBS; j++) {
             uint64_t cur = (uint64_t)r.d[i + j] + (uint64_t)a->d[i] * (uint64_t)b->d[j] + carry;
             r.d[i + j] = (uint32_t)(cur & 0xFFFFFFFFULL);
             carry = cur >> 32;
         }
-        if (i + b->len < 24) r.d[i + b->len] = (uint32_t)carry;
+        if (i + b->len < FK_BIG_LIMBS) r.d[i + b->len] = (uint32_t)carry;
     }
-    r.len = (a->len + b->len < 24) ? (a->len + b->len) : 24;
+    r.len = (a->len + b->len < FK_BIG_LIMBS) ? (a->len + b->len) : FK_BIG_LIMBS;
     fkbu_trim(&r);
     *out = r;
 }
@@ -75,6 +112,22 @@ static inline int fkbu_cmp(const FKBigU* a, const FKBigU* b) {
         if (a->d[i] != b->d[i]) return (a->d[i] < b->d[i]) ? -1 : 1;
     }
     return 0;
+}
+
+static inline double fkbu_to_double(const FKBigU* a) {
+    double v = 0.0;
+    for (int i = a->len - 1; i >= 0; i--) v = v * 4294967296.0 + (double)a->d[i];
+    return v;
+}
+
+static inline unsigned __int128 fku_gcd128(unsigned __int128 a, unsigned __int128 b) {
+    while (b != 0) { unsigned __int128 t = a % b; a = b; b = t; }
+    return a;
+}
+
+static inline unsigned __int128 fku_lcm128(unsigned __int128 a, unsigned __int128 b) {
+    if (a == 0 || b == 0) return 0;
+    return (a / fku_gcd128(a, b)) * b;
 }
 
 /* ----------------------------------------------------------------------------
@@ -877,6 +930,874 @@ static int fk_format_lean_mesh_defs_c(const int* a_flat, int scale_d, char* out_
     return (pos < cap - 16) ? 1 : 0;
 }
 
+static int fk_append_u128(char* buf, int cap, int pos, unsigned __int128 v) {
+    if (pos >= cap - 48) return pos;
+    if (v == 0) return fk_append_str(buf, cap, pos, "0");
+    char rev[48];
+    int nr = 0;
+    while (v > 0 && nr < 46) {
+        rev[nr++] = (char)('0' + (int)(v % 10));
+        v /= 10;
+    }
+    char fwd[48];
+    for (int i = 0; i < nr; i++) fwd[i] = rev[nr - 1 - i];
+    fwd[nr] = '\0';
+    return fk_append_str(buf, cap, pos, fwd);
+}
+
+/* ----------------------------------------------------------------------------
+ * PART 2B: Zero-Float Quadratic Ring Z[phi] (phi^2 = phi + 1) & F = 20
+ *          Regular Icosahedron Coxeter-120 Collar Barta + C_36 Fullerene Proof!
+ * ---------------------------------------------------------------------------- */
+typedef struct { __int128 a, b; } FKZPhi;
+typedef struct { FKZPhi x, y, z; } FKZPV3;
+
+static inline FKZPhi fkzp(__int128 a, __int128 b) { return (FKZPhi){a, b}; }
+static inline FKZPhi fkzp_add(FKZPhi u, FKZPhi v) { return fkzp(u.a + v.a, u.b + v.b); }
+static inline FKZPhi fkzp_sub(FKZPhi u, FKZPhi v) { return fkzp(u.a - v.a, u.b - v.b); }
+static inline FKZPhi fkzp_scale(__int128 s, FKZPhi u) { return fkzp(s * u.a, s * u.b); }
+static inline FKZPhi fkzp_mul(FKZPhi u, FKZPhi v) {
+    return fkzp(u.a * v.a + u.b * v.b, u.a * v.b + u.b * v.a + u.b * v.b);
+}
+
+/* Exact zero-float sign test in Z[phi]: 2*(a + b*phi) = (2*a + b) + b*sqrt(5) >= 0 */
+static inline int fkzp_nonneg(FKZPhi x) {
+    __int128 bigA = (__int128)2 * x.a + x.b;
+    __int128 bigB = x.b;
+    if (bigA >= 0 && bigB >= 0) return 1;
+    if (bigA < 0 && bigB < 0) return 0;
+    unsigned __int128 uA = (bigA < 0) ? (-(unsigned __int128)bigA) : (unsigned __int128)bigA;
+    unsigned __int128 uB = (bigB < 0) ? (-(unsigned __int128)bigB) : (unsigned __int128)bigB;
+    FKBigU bA, bB, b5, bA2, bB2, b5B2;
+    fkbu_from_u128(&bA, uA);
+    fkbu_from_u128(&bB, uB);
+    fkbu_from_u128(&b5, 5ULL);
+    fkbu_mul(&bA2, &bA, &bA);
+    fkbu_mul(&bB2, &bB, &bB);
+    fkbu_mul(&b5B2, &b5, &bB2);
+    if (bigA >= 0) return (fkbu_cmp(&bA2, &b5B2) >= 0) ? 1 : 0;
+    return (fkbu_cmp(&b5B2, &bA2) >= 0) ? 1 : 0;
+}
+
+static inline int fkzp_pos(FKZPhi x) {
+    return ((x.a != 0 || x.b != 0) && fkzp_nonneg(x)) ? 1 : 0;
+}
+
+static inline FKZPV3 fkzpv3(int64_t a0, int64_t b0, int64_t a1, int64_t b1, int64_t a2, int64_t b2) {
+    return (FKZPV3){fkzp(a0, b0), fkzp(a1, b1), fkzp(a2, b2)};
+}
+static inline FKZPV3 fkzpv_sub(FKZPV3 u, FKZPV3 v) {
+    return (FKZPV3){fkzp_sub(u.x, v.x), fkzp_sub(u.y, v.y), fkzp_sub(u.z, v.z)};
+}
+static inline FKZPV3 fkzpv_add(FKZPV3 u, FKZPV3 v) {
+    return (FKZPV3){fkzp_add(u.x, v.x), fkzp_add(u.y, v.y), fkzp_add(u.z, v.z)};
+}
+static inline FKZPV3 fkzpv_scale(__int128 s, FKZPV3 u) {
+    return (FKZPV3){fkzp_scale(s, u.x), fkzp_scale(s, u.y), fkzp_scale(s, u.z)};
+}
+static inline FKZPV3 fkzpv_mul(FKZPhi s, FKZPV3 u) {
+    return (FKZPV3){fkzp_mul(s, u.x), fkzp_mul(s, u.y), fkzp_mul(s, u.z)};
+}
+static inline FKZPhi fkzpv_dot(FKZPV3 u, FKZPV3 v) {
+    return fkzp_add(fkzp_mul(u.x, v.x), fkzp_add(fkzp_mul(u.y, v.y), fkzp_mul(u.z, v.z)));
+}
+static inline FKZPV3 fkzpv_cross(FKZPV3 u, FKZPV3 v) {
+    return (FKZPV3){
+        fkzp_sub(fkzp_mul(u.y, v.z), fkzp_mul(u.z, v.y)),
+        fkzp_sub(fkzp_mul(u.z, v.x), fkzp_mul(u.x, v.z)),
+        fkzp_sub(fkzp_mul(u.x, v.y), fkzp_mul(u.y, v.x))
+    };
+}
+static inline FKZPhi fkzpv_det(FKZPV3 u, FKZPV3 v, FKZPV3 w) {
+    return fkzpv_dot(u, fkzpv_cross(v, w));
+}
+
+/* Deterministic 372-node C^0 degree-7 lattice stitcher on the 4-Tet Coxeter-120 collar */
+static int fk_build_ico_collar4_map(int pts372[372][3], int tet_map[4][120]) {
+    static const int bary4[7][3] = {
+        {0, 0, 0}, {4, 0, 0}, {0, 4, 0}, {0, 0, 4},
+        {3, 0, 0}, {0, 3, 0}, {0, 0, 3}
+    };
+    static const int tvids[4][4] = {
+        {0, 4, 5, 6}, {4, 5, 6, 3}, {4, 5, 2, 3}, {4, 1, 2, 3}
+    };
+    int n_pts = 0;
+    for (int t = 0; t < 4; t++) {
+        int m = 0;
+        for (int i0 = 0; i0 <= 7; i0++) {
+            for (int i1 = 0; i1 <= 7 - i0; i1++) {
+                for (int i2 = 0; i2 <= 7 - i0 - i1; i2++) {
+                    int i3 = 7 - i0 - i1 - i2;
+                    int pt[3];
+                    for (int c = 0; c < 3; c++) {
+                        pt[c] = i0 * bary4[tvids[t][0]][c] + i1 * bary4[tvids[t][1]][c]
+                              + i2 * bary4[tvids[t][2]][c] + i3 * bary4[tvids[t][3]][c];
+                    }
+                    int found = -1;
+                    for (int g = 0; g < n_pts; g++) {
+                        if (pts372[g][0] == pt[0] && pts372[g][1] == pt[1] && pts372[g][2] == pt[2]) {
+                            found = g; break;
+                        }
+                    }
+                    if (found < 0) {
+                        if (n_pts >= 372) return -1;
+                        found = n_pts++;
+                        pts372[found][0] = pt[0]; pts372[found][1] = pt[1]; pts372[found][2] = pt[2];
+                    }
+                    tet_map[t][m++] = found;
+                }
+            }
+        }
+    }
+    return n_pts;
+}
+
+/* Verify 4-Tet Coxeter-120 (tau = 3/4, S = 24, N = 7 -> D = 10) Bernstein-Picone-Barta
+ * Lower Bound on Plato's Regular Icosahedron in 100% Zero-Float Z[phi]! */
+static int fk_verify_icosahedron_barta_zphi(
+    const int64_t* W372,
+    int64_t lam_num,
+    int64_t lam_den,
+    int* out_pos_ok,
+    int* out_flux_ok,
+    int* out_pde_ok
+) {
+    *out_pos_ok = 0; *out_flux_ok = 0; *out_pde_ok = 0;
+    if (!W372 || lam_num <= 0 || lam_den <= 0) return 0;
+    for (int i = 0; i < 372; i++) {
+        if (W372[i] < 1) return 0;
+    }
+    *out_pos_ok = 1;
+
+    int pts372[372][3], tet_map[4][120];
+    if (fk_build_ico_collar4_map(pts372, tet_map) != 372) return 0;
+
+    int idx4[11][11][11][11];
+    int list4[11][300][4];
+    int cnt4[11];
+    memset(idx4, -1, sizeof(idx4));
+    for (int d = 5; d <= 10; d++) {
+        int c = 0;
+        for (int i0 = 0; i0 <= d; i0++)
+            for (int i1 = 0; i1 <= d - i0; i1++)
+                for (int i2 = 0; i2 <= d - i0 - i1; i2++) {
+                    int i3 = d - i0 - i1 - i2;
+                    idx4[d][i0][i1][i2] = c;
+                    list4[d][c][0] = i0; list4[d][c][1] = i1;
+                    list4[d][c][2] = i2; list4[d][c][3] = i3;
+                    c++;
+                }
+        cnt4[d] = c;
+    }
+    int list3_6[28][3], nTri6 = 0;
+    for (int j0 = 0; j0 <= 6; j0++)
+        for (int j1 = 0; j1 <= 6 - j0; j1++) {
+            list3_6[nTri6][0] = j0; list3_6[nTri6][1] = j1; list3_6[nTri6][2] = 6 - j0 - j1;
+            nTri6++;
+        }
+
+    int64_t b_tet[4][120];
+    for (int t = 0; t < 4; t++)
+        for (int m = 0; m < 120; m++)
+            b_tet[t][m] = W372[tet_map[t][m]];
+
+    /* Exact scale S = 24 vertices in Z[phi]^3 */
+    FKZPV3 V[7] = {
+        fkzpv3( 0,  0,   0,  0,   0,  0), /* 0: V0 */
+        fkzpv3( 8,  8,   8,  8,   8,  8), /* 1: VF */
+        fkzpv3(12,  0,  12, 12,   0, 12), /* 2: VE */
+        fkzpv3( 0,  0,  24,  0,   0, 24), /* 3: VV */
+        fkzpv3( 6,  6,   6,  6,   6,  6), /* 4: PF */
+        fkzpv3( 9,  0,   9,  9,   0,  9), /* 5: PE */
+        fkzpv3( 0,  0,  18,  0,   0, 18)  /* 6: PV */
+    };
+    static const int tvids[4][4] = {
+        {0, 4, 5, 6}, {4, 5, 6, 3}, {4, 5, 2, 3}, {4, 1, 2, 3}
+    };
+    static const int64_t D_exp[4] = {81, 27, 36, 48};
+    FKZPhi inv_phi2 = fkzp(2, -1); /* phi^(-2) = 2 - phi > 0 */
+    FKZPV3 G_num[4][4];
+
+    for (int t = 0; t < 4; t++) {
+        FKZPV3 t0 = V[tvids[t][0]], t1 = V[tvids[t][1]], t2 = V[tvids[t][2]], t3 = V[tvids[t][3]];
+        FKZPV3 e1 = fkzpv_sub(t1, t0), e2 = fkzpv_sub(t2, t0), e3 = fkzpv_sub(t3, t0);
+        FKZPhi det_zp = fkzpv_det(e1, e2, e3);
+        FKZPhi d_pure = fkzp_mul(inv_phi2, det_zp);
+        if (d_pure.b != 0 || d_pure.a == 0) return 0;
+        __int128 sgn = (d_pure.a < 0) ? -1 : 1;
+        __int128 d_pos = sgn * d_pure.a;
+        if (d_pos != (__int128)24 * D_exp[t]) return 0;
+        FKZPhi unit_s = fkzp_scale(sgn, inv_phi2);
+        G_num[t][1] = fkzpv_mul(unit_s, fkzpv_cross(e2, e3));
+        G_num[t][2] = fkzpv_mul(unit_s, fkzpv_cross(e3, e1));
+        G_num[t][3] = fkzpv_mul(unit_s, fkzpv_cross(e1, e2));
+        G_num[t][0] = fkzpv_scale(-1, fkzpv_add(G_num[t][1], fkzpv_add(G_num[t][2], G_num[t][3])));
+    }
+
+    /* 1. Verify all 9 * 28 = 252 I_h mirror normal-flux triangle Bernstein sums >= 0 in Z[phi] */
+    FKZPV3 mdirs[3] = {
+        fkzpv3( 1,  0,  -1,  1,   0, -1), /* M1: B - A */
+        fkzpv3(-1,  1,   0, -1,   1,  0), /* M2: C - B */
+        fkzpv3(-1, -1,   0,  1,  -1,  0)  /* M3: C' - C */
+    };
+    static const int mir_cfg[9][5] = {
+        {0, 0, 1, 2, 0}, {2, 0, 1, 2, 0}, {3, 0, 1, 2, 0},
+        {0, 0, 1, 3, 1}, {1, 0, 2, 3, 1}, {3, 0, 1, 3, 1},
+        {0, 0, 2, 3, 2}, {1, 1, 2, 3, 2}, {2, 1, 2, 3, 2}
+    };
+    for (int f = 0; f < 9; f++) {
+        int t = mir_cfg[f][0], s0 = mir_cfg[f][1], s1 = mir_cfg[f][2], s2 = mir_cfg[f][3];
+        FKZPV3 dir = mdirs[mir_cfg[f][4]];
+        FKZPhi gd[4];
+        for (int q = 0; q < 4; q++) gd[q] = fkzpv_dot(G_num[t][q], dir);
+        for (int m = 0; m < nTri6; m++) {
+            int base[4] = {0, 0, 0, 0};
+            base[s0] = list3_6[m][0]; base[s1] = list3_6[m][1]; base[s2] = list3_6[m][2];
+            FKZPhi sum = fkzp(0, 0);
+            for (int q = 0; q < 4; q++) {
+                int c[4] = {base[0], base[1], base[2], base[3]};
+                c[q]++;
+                sum = fkzp_add(sum, fkzp_scale(b_tet[t][idx4[7][c[0]][c[1]][c[2]]], gd[q]));
+            }
+            if (!fkzp_nonneg(sum)) return 0;
+        }
+    }
+
+    /* 2. Verify all 3 * 28 = 84 shared-interface outward normal-flux sums >= 0 in Z[phi] */
+    static const int sh_cfg[3][10] = {
+        {0, 0, 1, 2, 3,  1, 3, 0, 1, 2}, /* (PF, PE, PV): Tet 0 <-> Tet 1 */
+        {1, 2, 0, 1, 3,  2, 2, 0, 1, 3}, /* (PF, PE, VV): Tet 1 <-> Tet 2 */
+        {2, 1, 0, 2, 3,  3, 1, 0, 2, 3}  /* (PF, VE, VV): Tet 2 <-> Tet 3 */
+    };
+    for (int sf = 0; sf < 3; sf++) {
+        int tA = sh_cfg[sf][0], oppA = sh_cfg[sf][1];
+        int a0 = sh_cfg[sf][2], a1 = sh_cfg[sf][3], a2 = sh_cfg[sf][4];
+        int tB = sh_cfg[sf][5];
+        int c0 = sh_cfg[sf][7], c1 = sh_cfg[sf][8], c2 = sh_cfg[sf][9];
+        FKZPV3 p0 = V[tvids[tA][a0]], p1 = V[tvids[tA][a1]], p2 = V[tvids[tA][a2]], pOpp = V[tvids[tA][oppA]];
+        FKZPV3 nA = fkzpv_cross(fkzpv_sub(p1, p0), fkzpv_sub(p2, p0));
+        if (fkzp_pos(fkzpv_dot(nA, fkzpv_sub(pOpp, p0)))) nA = fkzpv_scale(-1, nA);
+        FKZPV3 nB = fkzpv_scale(-1, nA);
+        FKZPhi gdA[4], gdB[4];
+        for (int q = 0; q < 4; q++) {
+            gdA[q] = fkzpv_dot(G_num[tA][q], nA);
+            gdB[q] = fkzpv_dot(G_num[tB][q], nB);
+        }
+        for (int m = 0; m < nTri6; m++) {
+            int bAi[4] = {0, 0, 0, 0}, bBi[4] = {0, 0, 0, 0};
+            bAi[a0] = list3_6[m][0]; bAi[a1] = list3_6[m][1]; bAi[a2] = list3_6[m][2];
+            bBi[c0] = list3_6[m][0]; bBi[c1] = list3_6[m][1]; bBi[c2] = list3_6[m][2];
+            FKZPhi sA = fkzp(0, 0), sB = fkzp(0, 0);
+            for (int q = 0; q < 4; q++) {
+                int ca[4] = {bAi[0], bAi[1], bAi[2], bAi[3]}; ca[q]++;
+                int cb[4] = {bBi[0], bBi[1], bBi[2], bBi[3]}; cb[q]++;
+                sA = fkzp_add(sA, fkzp_scale(b_tet[tA][idx4[7][ca[0]][ca[1]][ca[2]]], gdA[q]));
+                sB = fkzp_add(sB, fkzp_scale(b_tet[tB][idx4[7][cb[0]][cb[1]][cb[2]]], gdB[q]));
+            }
+            FKZPhi tot = fkzp_add(fkzp_scale(D_exp[tB], sA), fkzp_scale(D_exp[tA], sB));
+            if (!fkzp_nonneg(tot)) return 0;
+        }
+    }
+    *out_flux_ok = 1;
+
+    /* 3. Verify all 4 * 286 = 1,144 degree-10 volume PDE checks in Z[phi]! */
+    for (int t = 0; t < 4; t++) {
+        FKZPhi Gdot[4][4];
+        for (int q = 0; q < 4; q++)
+            for (int r = 0; r < 4; r++)
+                Gdot[q][r] = fkzpv_dot(G_num[t][q], G_num[t][r]);
+
+        FKZPhi l_cur[300], l_nxt[300];
+        for (int m = 0; m < cnt4[5]; m++) {
+            FKZPhi s = fkzp(0, 0);
+            for (int q = 0; q < 4; q++) {
+                for (int r = 0; r < 4; r++) {
+                    int c[4] = {list4[5][m][0], list4[5][m][1], list4[5][m][2], list4[5][m][3]};
+                    c[q]++; c[r]++;
+                    s = fkzp_add(s, fkzp_scale(b_tet[t][idx4[7][c[0]][c[1]][c[2]]], Gdot[q][r]));
+                }
+            }
+            l_cur[m] = fkzp_scale(-42, s);
+        }
+        for (int d = 5; d < 10; d++) {
+            for (int m = 0; m < cnt4[d + 1]; m++) {
+                int* k = list4[d + 1][m];
+                FKZPhi s = fkzp(0, 0);
+                if (k[0] > 0) s = fkzp_add(s, fkzp_scale(k[0], l_cur[idx4[d][k[0]-1][k[1]][k[2]]]));
+                if (k[1] > 0) s = fkzp_add(s, fkzp_scale(k[1], l_cur[idx4[d][k[0]][k[1]-1][k[2]]]));
+                if (k[2] > 0) s = fkzp_add(s, fkzp_scale(k[2], l_cur[idx4[d][k[0]][k[1]][k[2]-1]]));
+                if (k[3] > 0) s = fkzp_add(s, fkzp_scale(k[3], l_cur[idx4[d][k[0]][k[1]][k[2]]]));
+                l_nxt[m] = s;
+            }
+            memcpy(l_cur, l_nxt, (size_t)cnt4[d + 1] * sizeof(FKZPhi));
+        }
+
+        __int128 p_cur[300], p_nxt[300];
+        for (int m = 0; m < cnt4[7]; m++) p_cur[m] = (__int128)b_tet[t][m];
+        for (int d = 7; d < 10; d++) {
+            for (int m = 0; m < cnt4[d + 1]; m++) {
+                int* k = list4[d + 1][m];
+                __int128 s = 0;
+                if (k[0] > 0) s += (__int128)k[0] * p_cur[idx4[d][k[0]-1][k[1]][k[2]]];
+                if (k[1] > 0) s += (__int128)k[1] * p_cur[idx4[d][k[0]][k[1]-1][k[2]]];
+                if (k[2] > 0) s += (__int128)k[2] * p_cur[idx4[d][k[0]][k[1]][k[2]-1]];
+                if (k[3] > 0) s += (__int128)k[3] * p_cur[idx4[d][k[0]][k[1]][k[2]]];
+                p_nxt[m] = s;
+            }
+            memcpy(p_cur, p_nxt, (size_t)cnt4[d + 1] * sizeof(__int128));
+        }
+
+        __int128 rhs_mul = (__int128)lam_num * (__int128)42 * (__int128)D_exp[t] * (__int128)D_exp[t];
+        for (int m = 0; m < cnt4[10]; m++) {
+            if (p_cur[m] <= 0) return 0;
+            FKZPhi diff = fkzp_sub(fkzp_scale(lam_den, l_cur[m]), fkzp(rhs_mul * p_cur[m], 0));
+            if (!fkzp_nonneg(diff)) return 0;
+        }
+    }
+    *out_pde_ok = 1;
+    return 1;
+}
+
+/* Complete Zero-Float Ring-Z & Ring-Z[phi] Certifier proving:
+ *   lam1(P_20^*)^3 * |P_20^*|^2 < lam1(Icosahedron)^3 * |Icosahedron|^2! */
+static int fk_certify_icosahedron_suboptimal_c(
+    const int* a_flat,
+    int scale_d,
+    int q_unit,
+    const int* u_fem175,
+    const int64_t* w_barta372,
+    int lam_ico_num,
+    int lam_ico_den,
+    int* out_i,
+    double* out_d
+) {
+    memset(out_i, 0, 12 * sizeof(int));
+    memset(out_d, 0, 10 * sizeof(double));
+    if (!a_flat || !u_fem175 || !w_barta372 || scale_d <= 0 || q_unit <= 0 || lam_ico_num <= 0 || lam_ico_den <= 0)
+        return 0;
+
+    const int F = 20;
+    const int64_t D = (int64_t)scale_d;
+    FKIV3 A[20];
+    for (int i = 0; i < F; i++) {
+        A[i] = fkiv3(a_flat[3 * i + 0], a_flat[3 * i + 1], a_flat[3 * i + 2]);
+        if (A[i].x == 0 && A[i].y == 0 && A[i].z == 0) return 0;
+    }
+
+    FKIV3 verts[64];
+    int v_inc[64][3];
+    int V = 0;
+    for (int i = 0; i < F; i++) {
+        for (int j = i + 1; j < F; j++) {
+            for (int k = j + 1; k < F; k++) {
+                __int128 dt = fkidet(A[i], A[j], A[k]);
+                if (dt == 0) continue;
+                __int128 nx = fkidet(fkiv3(D, A[i].y, A[i].z), fkiv3(D, A[j].y, A[j].z), fkiv3(D, A[k].y, A[k].z));
+                __int128 ny = fkidet(fkiv3(A[i].x, D, A[i].z), fkiv3(A[j].x, D, A[j].z), fkiv3(A[k].x, D, A[k].z));
+                __int128 nz = fkidet(fkiv3(A[i].x, A[i].y, D), fkiv3(A[j].x, A[j].y, D), fkiv3(A[k].x, A[k].y, D));
+                __int128 adt = (dt < 0) ? -dt : dt;
+                int sgn = (dt < 0) ? -1 : 1;
+                __int128 snx = sgn * nx, sny = sgn * ny, snz = sgn * nz;
+                __int128 rhs = (__int128)D * adt;
+                int inside = 1, degen = 0;
+                for (int m = 0; m < F; m++) {
+                    if (m == i || m == j || m == k) continue;
+                    __int128 lhs = (__int128)A[m].x * snx + (__int128)A[m].y * sny + (__int128)A[m].z * snz;
+                    if (lhs > rhs) { inside = 0; break; }
+                    if (lhs == rhs) {
+                        int really = 1;
+                        for (int m2 = m + 1; m2 < F; m2++) {
+                            if (m2 == i || m2 == j || m2 == k) continue;
+                            __int128 l2 = (__int128)A[m2].x * snx + (__int128)A[m2].y * sny + (__int128)A[m2].z * snz;
+                            if (l2 > rhs) { really = 0; break; }
+                        }
+                        if (really) degen = 1;
+                        inside = 0; break;
+                    }
+                }
+                if (degen) return 0;
+                if (inside) {
+                    if (V >= 64 || (nx % dt != 0) || (ny % dt != 0) || (nz % dt != 0)) return 0;
+                    verts[V] = fkiv3((int64_t)(nx / dt), (int64_t)(ny / dt), (int64_t)(nz / dt));
+                    v_inc[V][0] = i; v_inc[V][1] = j; v_inc[V][2] = k;
+                    V++;
+                }
+            }
+        }
+    }
+    if (V != 36) return 0;
+
+    typedef struct { FKIV3 va, vb, vc; int64_t det6; } FKTetZ20;
+    FKTetZ20 tets[80];
+    int n_tets = 0, deg_sum = 0, f5_cnt = 0, f6_cnt = 0;
+    int64_t vol6_sum = 0;
+    unsigned __int128 lcm_det = 1;
+
+    for (int i = 0; i < F; i++) {
+        int fv[16], nfv = 0;
+        for (int v = 0; v < V; v++)
+            if (v_inc[v][0] == i || v_inc[v][1] == i || v_inc[v][2] == i) fv[nfv++] = v;
+        if (nfv == 5) f5_cnt++;
+        else if (nfv == 6) f6_cnt++;
+        else return 0;
+        deg_sum += nfv;
+
+        int cur = fv[0], nbrs[2], nn = 0;
+        for (int q = 1; q < nfv; q++) {
+            int cand = fv[q], sh = 0;
+            for (int a = 0; a < 3; a++)
+                for (int b = 0; b < 3; b++)
+                    if (v_inc[cur][a] == v_inc[cand][b]) sh++;
+            if (sh == 2) { if (nn >= 2) return 0; nbrs[nn++] = cand; }
+        }
+        if (nn != 2) return 0;
+        int cyc[16];
+        cyc[0] = cur;
+        cyc[1] = (fkidet(verts[cur], verts[nbrs[0]], verts[nbrs[1]]) > 0) ? nbrs[0] : nbrs[1];
+        for (int step = 2; step < nfv; step++) {
+            int prev = cyc[step - 2], c = cyc[step - 1], nxt = -1;
+            for (int q = 0; q < nfv; q++) {
+                int cand = fv[q];
+                if (cand == c || cand == prev) continue;
+                int sh = 0;
+                for (int a = 0; a < 3; a++)
+                    for (int b = 0; b < 3; b++)
+                        if (v_inc[c][a] == v_inc[cand][b]) sh++;
+                if (sh == 2) { nxt = cand; break; }
+            }
+            if (nxt < 0) return 0;
+            cyc[step] = nxt;
+        }
+        for (int m = 1; m + 1 < nfv; m++) {
+            if (n_tets >= 80) return 0;
+            FKIV3 va = verts[cyc[0]], vb = verts[cyc[m]], vc = verts[cyc[m + 1]];
+            int64_t d6 = (int64_t)fkidet(va, vb, vc);
+            if (d6 <= 0) return 0;
+            tets[n_tets++] = (FKTetZ20){va, vb, vc, d6};
+            vol6_sum += d6;
+            lcm_det = fku_lcm128(lcm_det, (unsigned __int128)d6);
+            if (lcm_det == 0) return 0;
+        }
+    }
+    int E_cnt = deg_sum / 2;
+    if (f5_cnt != 12 || f6_cnt != 8 || deg_sum != 108 || E_cnt != 54 || n_tets != 68 || (vol6_sum % 6 != 0))
+        return 0;
+    int64_t vol_int = vol6_sum / 6;
+
+    int loc[20][4], mult[20], n_loc = 0;
+    static const int f3[4] = {1, 1, 2, 6};
+    for (int i0 = 0; i0 <= 3; i0++)
+        for (int i1 = 0; i1 <= 3 - i0; i1++)
+            for (int i2 = 0; i2 <= 3 - i0 - i1; i2++) {
+                int i3 = 3 - i0 - i1 - i2;
+                loc[n_loc][0] = i0; loc[n_loc][1] = i1; loc[n_loc][2] = i2; loc[n_loc][3] = i3;
+                mult[n_loc] = 6 / (f3[i0] * f3[i1] * f3[i2] * f3[i3]);
+                n_loc++;
+            }
+
+    FKIV3 dof_pts[200];
+    int n_dof = 0, tet_dof[68][20];
+    for (int t = 0; t < n_tets; t++) {
+        FKIV3 vs[4] = {fkiv3(0, 0, 0), tets[t].va, tets[t].vb, tets[t].vc};
+        for (int a = 0; a < 20; a++) {
+            if (loc[a][0] == 0) { tet_dof[t][a] = -1; continue; }
+            FKIV3 pt3 = fkiv3(0, 0, 0);
+            for (int q = 1; q < 4; q++) {
+                pt3.x += loc[a][q] * vs[q].x;
+                pt3.y += loc[a][q] * vs[q].y;
+                pt3.z += loc[a][q] * vs[q].z;
+            }
+            int found = -1;
+            for (int g = 0; g < n_dof; g++) {
+                if (dof_pts[g].x == pt3.x && dof_pts[g].y == pt3.y && dof_pts[g].z == pt3.z) {
+                    found = g; break;
+                }
+            }
+            if (found < 0) {
+                if (n_dof >= 200) return 0;
+                found = n_dof++;
+                dof_pts[found] = pt3;
+            }
+            tet_dof[t][a] = found;
+        }
+    }
+    if (n_dof != 175) return 0;
+
+    FKBigU QK_pos, QK_neg, QM_pos, QM_neg;
+    fkbu_zero(&QK_pos); fkbu_zero(&QK_neg);
+    fkbu_zero(&QM_pos); fkbu_zero(&QM_neg);
+
+    for (int t = 0; t < n_tets; t++) {
+        int64_t d6 = tets[t].det6;
+        unsigned __int128 k_scale = lcm_det / (unsigned __int128)d6;
+        FKIV3 C[4];
+        C[1] = fkicross(tets[t].vb, tets[t].vc);
+        C[2] = fkicross(tets[t].vc, tets[t].va);
+        C[3] = fkicross(tets[t].va, tets[t].vb);
+        C[0] = fkiv3(-(C[1].x + C[2].x + C[3].x),
+                     -(C[1].y + C[2].y + C[3].y),
+                     -(C[1].z + C[2].z + C[3].z));
+        __int128 G[4][4];
+        for (int q = 0; q < 4; q++)
+            for (int r = 0; r < 4; r++)
+                G[q][r] = fkidot(C[q], C[r]);
+
+        int64_t c_loc[20];
+        for (int a = 0; a < 20; a++)
+            c_loc[a] = (tet_dof[t][a] < 0) ? 0 : ((int64_t)mult[a] * (int64_t)u_fem175[tet_dof[t][a]]);
+
+        for (int a = 0; a < 20; a++) {
+            if (c_loc[a] == 0) continue;
+            for (int b = 0; b < 20; b++) {
+                if (c_loc[b] == 0) continue;
+                __int128 cc = (__int128)c_loc[a] * (__int128)c_loc[b];
+                int64_t m_beta = fk_beta9_int(loc[a][0]+loc[b][0], loc[a][1]+loc[b][1],
+                                              loc[a][2]+loc[b][2], loc[a][3]+loc[b][3]);
+                __int128 dm = cc * (__int128)d6 * (__int128)m_beta;
+                FKBigU bDm;
+                if (dm >= 0) {
+                    fkbu_from_u128(&bDm, (unsigned __int128)dm);
+                    fkbu_add(&QM_pos, &QM_pos, &bDm);
+                } else {
+                    fkbu_from_u128(&bDm, (unsigned __int128)(-dm));
+                    fkbu_add(&QM_neg, &QM_neg, &bDm);
+                }
+
+                __int128 kd = 0;
+                for (int q = 0; q < 4; q++) {
+                    if (loc[a][q] == 0) continue;
+                    for (int r = 0; r < 4; r++) {
+                        if (loc[b][r] == 0) continue;
+                        int s[4] = {loc[a][0]+loc[b][0], loc[a][1]+loc[b][1],
+                                    loc[a][2]+loc[b][2], loc[a][3]+loc[b][3]};
+                        s[q]--; s[r]--;
+                        kd += G[q][r] * (__int128)(loc[a][q] * loc[b][r]) * (__int128)fk_beta9_int(s[0], s[1], s[2], s[3]);
+                    }
+                }
+                if (kd != 0) {
+                    int sgn_k = ((cc > 0) == (kd > 0)) ? 1 : -1;
+                    unsigned __int128 ucc = (cc < 0) ? (-(unsigned __int128)cc) : (unsigned __int128)cc;
+                    unsigned __int128 ukd = (kd < 0) ? (-(unsigned __int128)kd) : (unsigned __int128)kd;
+                    FKBigU bCK, bKd, bProd;
+                    fkbu_from_u128(&bCK, ucc * k_scale);
+                    fkbu_from_u128(&bKd, ukd);
+                    fkbu_mul(&bProd, &bCK, &bKd);
+                    if (sgn_k > 0) fkbu_add(&QK_pos, &QK_pos, &bProd);
+                    else           fkbu_add(&QK_neg, &QK_neg, &bProd);
+                }
+            }
+        }
+    }
+    if (fkbu_cmp(&QK_pos, &QK_neg) <= 0 || fkbu_cmp(&QM_pos, &QM_neg) <= 0) return 0;
+    FKBigU bQK, bQM;
+    fkbu_sub(&bQK, &QK_pos, &QK_neg);
+    fkbu_sub(&bQM, &QM_pos, &QM_neg);
+
+    int pos_ok = 0, flux_ok = 0, pde_ok = 0;
+    int barta_ok = fk_verify_icosahedron_barta_zphi(
+        w_barta372, (int64_t)lam_ico_num, (int64_t)lam_ico_den,
+        &pos_ok, &flux_ok, &pde_ok
+    );
+
+    /* Exact 1,016-bit Pure-Integer Cross-Multiplied Cubed Inequality in Z[phi]:
+     *   B_big = 9 * (lam_ico_den^3) * (QK^3) * (vol_int^2)
+     *   A_big = 400 * (lam_ico_num^3) * ((lcm_det * QM)^3)
+     *   Verify: B_big < A_big * (2 + 3*phi) = A_big * (7 + 3*sqrt(5))/2
+     *           <=> 2*B_big <= 7*A_big  OR  (2*B_big - 7*A_big)^2 < 45 * A_big^2! */
+    FKBigU bLcm, bDQM, bDQM2, bDQM3, bQK2, bQK3, bCL, bCR, bBbig, bAbig;
+    fkbu_from_u128(&bLcm, lcm_det);
+    fkbu_mul(&bDQM, &bLcm, &bQM);
+    fkbu_mul(&bDQM2, &bDQM, &bDQM);
+    fkbu_mul(&bDQM3, &bDQM2, &bDQM);
+
+    fkbu_mul(&bQK2, &bQK, &bQK);
+    fkbu_mul(&bQK3, &bQK2, &bQK);
+
+    unsigned __int128 uCL = (unsigned __int128)9ULL *
+        (unsigned __int128)lam_ico_den * (unsigned __int128)lam_ico_den * (unsigned __int128)lam_ico_den *
+        (unsigned __int128)vol_int * (unsigned __int128)vol_int;
+    unsigned __int128 uCR = (unsigned __int128)400ULL *
+        (unsigned __int128)lam_ico_num * (unsigned __int128)lam_ico_num * (unsigned __int128)lam_ico_num;
+    fkbu_from_u128(&bCL, uCL);
+    fkbu_from_u128(&bCR, uCR);
+    fkbu_mul(&bBbig, &bQK3, &bCL);
+    fkbu_mul(&bAbig, &bDQM3, &bCR);
+
+    FKBigU b2, b7, b45, b2B, b7A;
+    fkbu_from_u128(&b2, 2ULL);
+    fkbu_from_u128(&b7, 7ULL);
+    fkbu_from_u128(&b45, 45ULL);
+    fkbu_mul(&b2B, &b2, &bBbig);
+    fkbu_mul(&b7A, &b7, &bAbig);
+
+    int ineq_ok = 0;
+    if (fkbu_cmp(&b2B, &b7A) <= 0) {
+        ineq_ok = 1;
+    } else {
+        FKBigU bDiff, bDiff2, bA2, b45A2;
+        fkbu_sub(&bDiff, &b2B, &b7A);
+        fkbu_mul(&bDiff2, &bDiff, &bDiff);
+        fkbu_mul(&bA2, &bAbig, &bAbig);
+        fkbu_mul(&b45A2, &b45, &bA2);
+        ineq_ok = (fkbu_cmp(&bDiff2, &b45A2) < 0) ? 1 : 0;
+    }
+    int strict_beat = (barta_ok && ineq_ok) ? 1 : 0;
+
+    out_i[0] = F;
+    out_i[1] = V;
+    out_i[2] = E_cnt;
+    out_i[3] = n_tets;
+    out_i[4] = n_dof;
+    out_i[5] = pos_ok;
+    out_i[6] = flux_ok;
+    out_i[7] = pde_ok;
+    out_i[8] = strict_beat;
+    out_i[9] = f5_cnt;
+    out_i[10] = f6_cnt;
+
+    double sf = (double)scale_d / (double)q_unit;
+    double vol_unit = (double)vol_int / (sf * sf * sf);
+    double lam_chal_scaled = fkbu_to_double(&bQK) / fkbu_to_double(&bDQM);
+    double lam_chal_unit   = lam_chal_scaled * (sf * sf);
+    double cub_chal = lam_chal_unit * lam_chal_unit * lam_chal_unit * vol_unit * vol_unit;
+    double phi_chal = cbrt(cub_chal);
+
+    double gold = (1.0 + sqrt(5.0)) * 0.5;
+    double lam_ico = (double)lam_ico_num / (double)lam_ico_den;
+    double cub_ico = lam_ico * lam_ico * lam_ico * (400.0 / 9.0) * (2.0 + 3.0 * gold);
+    double phi_ico = cbrt(cub_ico);
+
+    out_d[0] = vol_unit;
+    out_d[1] = lam_chal_unit;
+    out_d[2] = phi_chal;
+    out_d[3] = cub_chal;
+    out_d[4] = lam_ico;
+    out_d[5] = phi_ico;
+    out_d[6] = cub_ico;
+    out_d[7] = cub_ico - cub_chal;
+
+    return strict_beat;
+}
+
+/* Format zero-division Lean 4 structural mesh, p=3 lattice & collar4 maps for F = 20 */
+static int fk_format_lean_f20_defs_c(const int* a_flat, int scale_d, char* out_buf, int cap) {
+    if (!a_flat || !out_buf || cap < 32768 || scale_d <= 0) return 0;
+    out_buf[0] = '\0';
+    const int F = 20;
+    const int64_t D = (int64_t)scale_d;
+    FKIV3 A[20];
+    for (int i = 0; i < F; i++) {
+        A[i] = fkiv3(a_flat[3 * i + 0], a_flat[3 * i + 1], a_flat[3 * i + 2]);
+        if (A[i].x == 0 && A[i].y == 0 && A[i].z == 0) return 0;
+    }
+
+    FKIV3 verts[64];
+    int v_inc[64][3];
+    int V = 0;
+    for (int i = 0; i < F; i++) {
+        for (int j = i + 1; j < F; j++) {
+            for (int k = j + 1; k < F; k++) {
+                __int128 dt = fkidet(A[i], A[j], A[k]);
+                if (dt == 0) continue;
+                __int128 nx = fkidet(fkiv3(D, A[i].y, A[i].z), fkiv3(D, A[j].y, A[j].z), fkiv3(D, A[k].y, A[k].z));
+                __int128 ny = fkidet(fkiv3(A[i].x, D, A[i].z), fkiv3(A[j].x, D, A[j].z), fkiv3(A[k].x, D, A[k].z));
+                __int128 nz = fkidet(fkiv3(A[i].x, A[i].y, D), fkiv3(A[j].x, A[j].y, D), fkiv3(A[k].x, A[k].y, D));
+                __int128 adt = (dt < 0) ? -dt : dt;
+                int sgn = (dt < 0) ? -1 : 1;
+                __int128 snx = sgn * nx, sny = sgn * ny, snz = sgn * nz;
+                __int128 rhs = (__int128)D * adt;
+                int inside = 1, degen = 0;
+                for (int m = 0; m < F; m++) {
+                    if (m == i || m == j || m == k) continue;
+                    __int128 lhs = (__int128)A[m].x * snx + (__int128)A[m].y * sny + (__int128)A[m].z * snz;
+                    if (lhs > rhs) { inside = 0; break; }
+                    if (lhs == rhs) {
+                        int really = 1;
+                        for (int m2 = m + 1; m2 < F; m2++) {
+                            if (m2 == i || m2 == j || m2 == k) continue;
+                            __int128 l2 = (__int128)A[m2].x * snx + (__int128)A[m2].y * sny + (__int128)A[m2].z * snz;
+                            if (l2 > rhs) { really = 0; break; }
+                        }
+                        if (really) degen = 1;
+                        inside = 0; break;
+                    }
+                }
+                if (degen) return 0;
+                if (inside) {
+                    if (V >= 64 || (nx % dt != 0) || (ny % dt != 0) || (nz % dt != 0)) return 0;
+                    verts[V] = fkiv3((int64_t)(nx / dt), (int64_t)(ny / dt), (int64_t)(nz / dt));
+                    v_inc[V][0] = i; v_inc[V][1] = j; v_inc[V][2] = k;
+                    V++;
+                }
+            }
+        }
+    }
+    if (V != 36) return 0;
+
+    int cycs[20][16], cyc_len[20];
+    int tet_idx[68][3];
+    int64_t tet_d6[68];
+    int n_tets = 0, deg_sum = 0;
+    int64_t vol6_sum = 0;
+    unsigned __int128 lcm_det = 1;
+
+    for (int i = 0; i < F; i++) {
+        int fv[16], nfv = 0;
+        for (int v = 0; v < V; v++)
+            if (v_inc[v][0] == i || v_inc[v][1] == i || v_inc[v][2] == i) fv[nfv++] = v;
+        if (nfv != 5 && nfv != 6) return 0;
+        deg_sum += nfv;
+        int cur = fv[0], nbrs[2], nn = 0;
+        for (int q = 1; q < nfv; q++) {
+            int cand = fv[q], sh = 0;
+            for (int a = 0; a < 3; a++)
+                for (int b = 0; b < 3; b++)
+                    if (v_inc[cur][a] == v_inc[cand][b]) sh++;
+            if (sh == 2) { if (nn >= 2) return 0; nbrs[nn++] = cand; }
+        }
+        if (nn != 2) return 0;
+        cycs[i][0] = cur;
+        cycs[i][1] = (fkidet(verts[cur], verts[nbrs[0]], verts[nbrs[1]]) > 0) ? nbrs[0] : nbrs[1];
+        for (int step = 2; step < nfv; step++) {
+            int prev = cycs[i][step - 2], c = cycs[i][step - 1], nxt = -1;
+            for (int q = 0; q < nfv; q++) {
+                int cand = fv[q];
+                if (cand == c || cand == prev) continue;
+                int sh = 0;
+                for (int a = 0; a < 3; a++)
+                    for (int b = 0; b < 3; b++)
+                        if (v_inc[c][a] == v_inc[cand][b]) sh++;
+                if (sh == 2) { nxt = cand; break; }
+            }
+            if (nxt < 0) return 0;
+            cycs[i][step] = nxt;
+        }
+        cyc_len[i] = nfv;
+        for (int m = 1; m + 1 < nfv; m++) {
+            if (n_tets >= 68) return 0;
+            int ia = cycs[i][0], ib = cycs[i][m], ic = cycs[i][m + 1];
+            int64_t d6 = (int64_t)fkidet(verts[ia], verts[ib], verts[ic]);
+            if (d6 <= 0) return 0;
+            tet_idx[n_tets][0] = ia; tet_idx[n_tets][1] = ib; tet_idx[n_tets][2] = ic;
+            tet_d6[n_tets] = d6;
+            n_tets++;
+            vol6_sum += d6;
+            lcm_det = fku_lcm128(lcm_det, (unsigned __int128)d6);
+            if (lcm_det == 0) return 0;
+        }
+    }
+    if (deg_sum != 108 || n_tets != 68 || (vol6_sum % 6 != 0)) return 0;
+    int64_t vol_int = vol6_sum / 6;
+
+    int loc10[10][4], nl10 = 0;
+    for (int i0 = 1; i0 <= 3; i0++)
+        for (int i1 = 0; i1 <= 3 - i0; i1++)
+            for (int i2 = 0; i2 <= 3 - i0 - i1; i2++) {
+                loc10[nl10][0] = i0; loc10[nl10][1] = i1;
+                loc10[nl10][2] = i2; loc10[nl10][3] = 3 - i0 - i1 - i2;
+                nl10++;
+            }
+
+    FKIV3 dof_pts[200];
+    int n_dof = 0, tet_dof10[68][10];
+    for (int t = 0; t < 68; t++) {
+        FKIV3 va = verts[tet_idx[t][0]], vb = verts[tet_idx[t][1]], vc = verts[tet_idx[t][2]];
+        for (int a = 0; a < 10; a++) {
+            FKIV3 pt3 = fkiv3(
+                loc10[a][1] * va.x + loc10[a][2] * vb.x + loc10[a][3] * vc.x,
+                loc10[a][1] * va.y + loc10[a][2] * vb.y + loc10[a][3] * vc.y,
+                loc10[a][1] * va.z + loc10[a][2] * vb.z + loc10[a][3] * vc.z
+            );
+            int found = -1;
+            for (int g = 0; g < n_dof; g++)
+                if (dof_pts[g].x == pt3.x && dof_pts[g].y == pt3.y && dof_pts[g].z == pt3.z) {
+                    found = g; break;
+                }
+            if (found < 0) {
+                if (n_dof >= 200) return 0;
+                found = n_dof++;
+                dof_pts[found] = pt3;
+            }
+            tet_dof10[t][a] = found;
+        }
+    }
+    if (n_dof != 175) return 0;
+
+    int pts372[372][3], tet_map[4][120];
+    if (fk_build_ico_collar4_map(pts372, tet_map) != 372) return 0;
+
+    int pos = 0;
+    pos = fk_append_str(out_buf, cap, pos, "def c36LcmDet : Int := ");
+    pos = fk_append_u128(out_buf, cap, pos, lcm_det);
+    pos = fk_append_str(out_buf, cap, pos, "\ndef c36VolInt : Int := ");
+    pos = fk_append_li(out_buf, cap, pos, vol_int);
+
+    pos = fk_append_str(out_buf, cap, pos, "\n\ndef c36Verts36 : List (IV3 × Nat × Nat × Nat) := [\n  ");
+    for (int v = 0; v < 36; v++) {
+        if (v > 0) pos = fk_append_str(out_buf, cap, pos, (v % 3 == 0) ? ",\n  " : ", ");
+        pos = fk_append_str(out_buf, cap, pos, "(");
+        pos = fk_append_iv3(out_buf, cap, pos, verts[v]);
+        char inc_s[64];
+        snprintf(inc_s, sizeof(inc_s), ", %d, %d, %d)", v_inc[v][0], v_inc[v][1], v_inc[v][2]);
+        pos = fk_append_str(out_buf, cap, pos, inc_s);
+    }
+    pos = fk_append_str(out_buf, cap, pos, "\n]\n\ndef c36Cycles20 : List (Nat × List Nat) := [\n  ");
+    for (int f = 0; f < 20; f++) {
+        if (f > 0) pos = fk_append_str(out_buf, cap, pos, (f % 4 == 0) ? ",\n  " : ", ");
+        char hd[32];
+        snprintf(hd, sizeof(hd), "(%d, [", f);
+        pos = fk_append_str(out_buf, cap, pos, hd);
+        for (int k = 0; k < cyc_len[f]; k++) {
+            char vs[24];
+            snprintf(vs, sizeof(vs), "%s%d", (k == 0) ? "" : ", ", cycs[f][k]);
+            pos = fk_append_str(out_buf, cap, pos, vs);
+        }
+        pos = fk_append_str(out_buf, cap, pos, "])");
+    }
+    pos = fk_append_str(out_buf, cap, pos, "\n]\n\ndef c36DofPts175 : List IV3 := [\n  ");
+    for (int g = 0; g < 175; g++) {
+        if (g > 0) pos = fk_append_str(out_buf, cap, pos, (g % 5 == 0) ? ",\n  " : ", ");
+        pos = fk_append_iv3(out_buf, cap, pos, dof_pts[g]);
+    }
+    pos = fk_append_str(out_buf, cap, pos, "\n]\n\ndef c36Tets68 : List (Nat × Nat × Nat × Int × List Nat) := [\n  ");
+    for (int t = 0; t < 68; t++) {
+        if (t > 0) pos = fk_append_str(out_buf, cap, pos, ",\n  ");
+        unsigned __int128 ks = lcm_det / (unsigned __int128)tet_d6[t];
+        char thd[64];
+        snprintf(thd, sizeof(thd), "(%d, %d, %d, ", tet_idx[t][0], tet_idx[t][1], tet_idx[t][2]);
+        pos = fk_append_str(out_buf, cap, pos, thd);
+        pos = fk_append_u128(out_buf, cap, pos, ks);
+        pos = fk_append_str(out_buf, cap, pos, ", [");
+        for (int a = 0; a < 10; a++) {
+            char gs[24];
+            snprintf(gs, sizeof(gs), "%s%d", (a == 0) ? "" : ", ", tet_dof10[t][a]);
+            pos = fk_append_str(out_buf, cap, pos, gs);
+        }
+        pos = fk_append_str(out_buf, cap, pos, "])");
+    }
+    pos = fk_append_str(out_buf, cap, pos, "\n]\n\ndef icoPts372 : List (Nat × Nat × Nat) := [\n  ");
+    for (int g = 0; g < 372; g++) {
+        if (g > 0) pos = fk_append_str(out_buf, cap, pos, (g % 8 == 0) ? ",\n  " : ", ");
+        char ps[48];
+        snprintf(ps, sizeof(ps), "(%d, %d, %d)", pts372[g][0], pts372[g][1], pts372[g][2]);
+        pos = fk_append_str(out_buf, cap, pos, ps);
+    }
+    pos = fk_append_str(out_buf, cap, pos, "\n]\n");
+    for (int t = 0; t < 4; t++) {
+        char mhd[64];
+        snprintf(mhd, sizeof(mhd), "\ndef icoMap%d : List Nat := [\n  ", t);
+        pos = fk_append_str(out_buf, cap, pos, mhd);
+        for (int m = 0; m < 120; m++) {
+            if (m > 0) pos = fk_append_str(out_buf, cap, pos, (m % 15 == 0) ? ",\n  " : ", ");
+            char ms[24];
+            snprintf(ms, sizeof(ms), "%d", tet_map[t][m]);
+            pos = fk_append_str(out_buf, cap, pos, ms);
+        }
+        pos = fk_append_str(out_buf, cap, pos, "\n]\n");
+    }
+    return (pos < cap - 64) ? 1 : 0;
+}
+
 /* ----------------------------------------------------------------------------
  * PART 3: Fast Double p-FEM (p = 1..6) Discovery & Shape Optimizer Engine
  * ---------------------------------------------------------------------------- */
@@ -1123,7 +2044,7 @@ static int fk_eval_pfem_c(int F, const double* u_flat, int p, int* out_i, double
     for (int i = 0; i < n_dof; i++) u[i] = 1.0;
 
     double lam = 0.0;
-    for (int it = 0; it < 42; it++) {
+    for (int it = 0; it < 80; it++) {
         for (int i = 0; i < n_dof; i++) {
             double s = 0.0;
             for (int j = 0; j < n_dof; j++) s += M[i * n_dof + j] * u[j];
@@ -1204,6 +2125,60 @@ static int fk_optimize_d2d8_c(double b1, double a2, double b2, int deg_p, double
     return 1;
 }
 
+static void fk_fill_d2h_c36_flat(
+    double hz, double rx, double ax, double ay,
+    double ry, double z1, double bx, double by, double z2,
+    double* u_flat
+) {
+    int k = 0;
+    u_flat[k++] = 0.0; u_flat[k++] = 0.0; u_flat[k++] =  hz;
+    u_flat[k++] = 0.0; u_flat[k++] = 0.0; u_flat[k++] = -hz;
+    u_flat[k++] =  rx; u_flat[k++] = 0.0; u_flat[k++] = 0.0;
+    u_flat[k++] = -rx; u_flat[k++] = 0.0; u_flat[k++] = 0.0;
+    for (int sx = -1; sx <= 1; sx += 2)
+        for (int sy = -1; sy <= 1; sy += 2) {
+            u_flat[k++] = sx * ax; u_flat[k++] = sy * ay; u_flat[k++] = 0.0;
+        }
+    for (int sy = -1; sy <= 1; sy += 2)
+        for (int sz = -1; sz <= 1; sz += 2) {
+            u_flat[k++] = 0.0; u_flat[k++] = sy * ry; u_flat[k++] = sz * z1;
+        }
+    for (int sx = -1; sx <= 1; sx += 2)
+        for (int sy = -1; sy <= 1; sy += 2)
+            for (int sz = -1; sz <= 1; sz += 2) {
+                u_flat[k++] = sx * bx; u_flat[k++] = sy * by; u_flat[k++] = sz * z2;
+            }
+}
+
+static int fk_optimize_c36_c(double hz0, double r_sh0, double z_sh0, int deg_p, double* out_u60) {
+    const double s3_2 = sqrt(3.0) * 0.5;
+    double pars[8] = {hz0, 0.5, s3_2, r_sh0, z_sh0, r_sh0 * s3_2, r_sh0 * 0.5, z_sh0};
+    int oi[6]; double od[6], u60[60];
+    fk_fill_d2h_c36_flat(pars[0], 1.0, pars[1], pars[2], pars[3], pars[4], pars[5], pars[6], pars[7], u60);
+    if (!fk_eval_pfem_c(20, u60, deg_p, oi, od) || oi[0] != 20 || oi[1] != 36) return 0;
+    double best = od[2];
+    double step = 0.025;
+    for (int round = 0; round < 10; round++) {
+        for (int d = 0; d < 8; d++) {
+            for (int sgn = -1; sgn <= 1; sgn += 2) {
+                double tp[8];
+                memcpy(tp, pars, sizeof(tp));
+                tp[d] += sgn * step;
+                fk_fill_d2h_c36_flat(tp[0], 1.0, tp[1], tp[2], tp[3], tp[4], tp[5], tp[6], tp[7], u60);
+                if (fk_eval_pfem_c(20, u60, deg_p, oi, od) && oi[0] == 20 && oi[1] == 36) {
+                    if (od[2] < best) {
+                        best = od[2];
+                        memcpy(pars, tp, sizeof(pars));
+                    }
+                }
+            }
+        }
+        step *= 0.68;
+    }
+    fk_fill_d2h_c36_flat(pars[0], 1.0, pars[1], pars[2], pars[3], pars[4], pars[5], pars[6], pars[7], out_u60);
+    return 1;
+}
+
 /* ----------------------------------------------------------------------------
  * PART 4: Embedded Exact-Integer Ring-Z Certified Proof Witnesses
  * ---------------------------------------------------------------------------- */
@@ -1258,6 +2233,105 @@ static const int64_t FK_WITNESS_OCT_BARTA204[204] = {
        58504175003LL,    50217054333LL,      100000000LL,    26787621993LL,    23714732093LL,      100000000LL,
         5738423150LL,      100000000LL,      108140111LL,    27068146883LL,    24231873335LL,      100000000LL,
         6915101449LL,      100000000LL,      108140111LL,     7238031942LL,      100000000LL,      108140111LL
+};
+
+static const int FK_WITNESS_C36_D = 138060;
+static const int FK_WITNESS_C36_QUNIT = 15;
+static const int FK_WITNESS_C36_A[20 * 3] = {
+       0,    0,   15,      0,    0,  -15,
+      15,    0,    0,    -15,    0,    0,
+      -8,  -13,    0,     -8,   13,    0,
+       8,  -13,    0,      8,   13,    0,
+       0,  -12,   -9,      0,  -12,    9,
+       0,   12,   -9,      0,   12,    9,
+     -10,   -5,  -10,    -10,   -5,   10,
+     -10,    5,  -10,    -10,    5,   10,
+      10,   -5,  -10,     10,   -5,   10,
+      10,    5,  -10,     10,    5,   10
+};
+
+static const int FK_WITNESS_C36_UFEM175[175] = {
+      1373,   2505,   1091,   4749,   2228,   1289,   9922,   9768,   9425,   9258,   1161,
+      2560,   6336,   9639,   1224,   2219,   5287,   9528,   1374,   2583,   2616,   9892,
+      1212,   2572,   1362,   5271,   2601,   1275,   9571,   9909,   9454,   1146,   2212,
+      6327,   9689,   1361,   2547,   4752,   9941,   1070,   2486,   2217,   9809,    981,
+      2719,   1523,   5623,   2752,   1045,   9541,   9664,   9443,    910,   1815,   6509,
+      9666,   1525,   2697,   4720,   9685,    836,   2648,   1816,   9801,   1507,   2620,
+       807,   4715,   1798,   1024,   9723,   9856,   9486,    888,   2680,   6502,   9729,
+       962,   1800,   5607,   9600,   1504,   2703,   2726,   9703,    788,   3154,   1088,
+      6358,   2697,   9707,   9936,    821,   1088,   6897,   9643,   1116,   3194,   4864,
+      9911,   2583,   1124,   2629,   4819,   9896,    837,   3213,   6890,   9607,    800,
+      1103,   6353,   9685,   1063,   3159,   2662,  10000,   1155,   2622,   4878,   9866,
+      3213,   6905,   6370,   1129,   3173,   2735,   9892,   3189,   1136,   6336,   2702,
+      9878,   6870,   1190,   3242,   4839,   9781,   2668,   2630,   5015,   6091,   2734,
+      6124,   2763,   5019,   2662,   6084,   2698,   4971,   2675,   2706,   4980,   6087,
+      2728,   5741,   5743,   3432,   3442,   5780,   5655,   5731,   5702,   5658,   5742,
+      3461,   5675,   5656,   5573,   5712,   3469,   5661,   5718,   5730,   5620
+};
+
+static const int64_t FK_WITNESS_ICO_BARTA372[372] = {
+       152322902360LL,    186125908414LL,    215917683942LL,    240558688812LL,    259452162532LL,    272187791542LL,
+       278577583246LL,    278578108563LL,    197393835847LL,    229369329955LL,    256004430762LL,    276506164342LL,
+       290377001679LL,    297336043246LL,    297336568563LL,    240028086739LL,    268559995400LL,    290425461497LL,
+       305163365322LL,    312595585454LL,    312596110771LL,    278070890368LL,    301228576455LL,    316719915749LL,
+       324476657885LL,    324477183203LL,    308948063898LL,    325133463947LL,    333241548912LL,    333242074229LL,
+       330528856045LL,    338973159867LL,    338978210797LL,    341788186556LL,    341788711873LL,    341789222711LL,
+       274627003533LL,    321569927454LL,    361872765148LL,    393654559533LL,    415215410059LL,    425910222121LL,
+       425910610243LL,    337217827509LL,    379144854702LL,    412248488120LL,    434754716137LL,    445961739539LL,
+       445963280523LL,    393120789181LL,    427367292333LL,    450870716820LL,    462571467962LL,    462571856084LL,
+       438783052132LL,    463105301452LL,    475248910632LL,    475249298754LL,    471212976640LL,    483678562129LL,
+       483678950251LL,    487834016040LL,    487834404162LL,    487834792284LL,    444471774154LL,    497531161790LL,
+       539694814721LL,    568680756457LL,    583398528612LL,    583407971432LL,    515217883083LL,    558150313990LL,
+       587637039252LL,    602566272308LL,    602574562267LL,    572461383040LL,    602132281521LL,    616997131675LL,
+       616997519797LL,    612022839762LL,    626683897561LL,    626689675139LL,    631571175575LL,    631571563697LL,
+       631571951819LL,    636446118388LL,    684647831932LL,    717566978541LL,    733945586180LL,    733945974302LL,
+       700715328529LL,    733877827169LL,    750386151541LL,    750386539663LL,    744932252131LL,    761511209500LL,
+       761511597622LL,    767037787370LL,    767085599734LL,    767101795936LL,    810845232652LL,    845675690936LL,
+       863073107017LL,    863073495139LL,    857286102446LL,    874678953149LL,    874690244869LL,    880476828799LL,
+       880477216921LL,    880477605043LL,    936866690913LL,    954313888024LL,    954314276146LL,    960129879143LL,
+       960130267265LL,    960130655387LL,    999994919416LL,    999995307538LL,    999995695660LL,   1000000000000LL,
+             100000LL,      1948921581LL,      9555267526LL,     24483626966LL,     46787840619LL,     76063852513LL,
+       111554673083LL,      1949058776LL,     15278066866LL,     36656359757LL,     65279235493LL,    100337908425LL,
+       140977706516LL,     20975608038LL,     47404737555LL,     81732656306LL,    122139355150LL,    167265794655LL,
+        56803703977LL,     96347073015LL,    141045452910LL,    189526536353LL,    109655720744LL,    157170471788LL,
+       207530884471LL,    170238300052LL,    220946785797LL,    229466378695LL,      1949440240LL,     17454584876LL,
+        40808419606LL,     71444116236LL,    108429519144LL,    150785643075LL,     23686857521LL,     53999523381LL,
+        90570530143LL,    132754563396LL,    179441554841LL,     65695190298LL,    107598225065LL,    154028768252LL,
+       203915871434LL,    123065250659LL,    172172524761LL,    223756451525LL,    186723288573LL,    238474402984LL,
+       247750355761LL,     25764617468LL,     58396816721LL,     97069257862LL,    140924041460LL,    188996990373LL,
+        71948940915LL,    116076323133LL,    164379066762LL,    215624034204LL,    132746880332LL,    184014130340LL,
+       236943514171LL,    199641639804LL,    252662302786LL,    262558608809LL,     76466651379LL,    122412270305LL,
+       172197667277LL,    224499974229LL,    140625780392LL,    193416902856LL,    247241255809LL,    210161588719LL,
+       263831208322LL,    274218915378LL,    146736790607LL,    200490240131LL,    254834337488LL,    218236747012LL,
+       272278595682LL,    283089403420LL,    224152585038LL,    278093607161LL,    289352491812LL,    293105789094LL,
+             100000LL,          100000LL,          100000LL,          100000LL,          100000LL,          100000LL,
+             617496LL,      9545597411LL,     14765954503LL,     18562650663LL,     21500539090LL,     22989871421LL,
+        22990388917LL,     33507380341LL,     43735347767LL,     50966030662LL,     54486673436LL,     54487190932LL,
+        74548384688LL,     86795654814LL,     92864204812LL,     92864722308LL,    127079308836LL,    135798531540LL,
+       135799049036LL,    181597574323LL,    181598274747LL,    229466896192LL,     10258954172LL,     15865010277LL,
+        20453382323LL,     23746162433LL,     25414646410LL,     25415163906LL,     39280897150LL,     52128010837LL,
+        60868125532LL,     65151492358LL,     65152009854LL,     86317708163LL,    100481144104LL,    107513325349LL,
+       107523425558LL,    142466086149LL,    152197775734LL,    152198293230LL,    199091042683LL,    199091812978LL,
+       247750873257LL,     43833933467LL,     57869684327LL,     67546359518LL,     72323907850LL,     72327420752LL,
+        94176167588LL,    109451165247LL,    117068157900LL,    117068675396LL,    153583376690LL,    164086600550LL,
+       164088530308LL,    212836531575LL,    212855751222LL,    262559126305LL,    100751148569LL,    117040820380LL,
+       125143453695LL,    125143971191LL,    162951845282LL,    174176067659LL,    174216111346LL,    224011681866LL,
+       224046503453LL,    274219432874LL,    170398616855LL,    182283664019LL,    182332505955LL,    232650974402LL,
+       232662332678LL,    283089920916LL,    239164248312LL,    239172811342LL,    289359043459LL,    293106306591LL,
+             444997LL,          100000LL,       831467771LL,      2520911925LL,      2994100835LL,      3232969698LL,
+         3233487194LL,          329998LL,          100000LL,          100000LL,          100000LL,          100000LL,
+             617496LL,          368331LL,          100000LL,          100000LL,          100000LL,          617496LL,
+             355554LL,          100000LL,          100000LL,          617496LL,         1134992LL,          100000LL,
+             617496LL,          100000LL,          617496LL,         1134992LL,     13029137147LL,     21935561746LL,
+        28108783354LL,     32650310792LL,     34977703444LL,     34982214816LL,     25020023178LL,     33618739538LL,
+        39255818478LL,     42055529481LL,     42056046977LL,     36485323322LL,     42391493530LL,     45366194801LL,
+        45366712297LL,     44360561930LL,     47658486160LL,     47659003657LL,     48758139235LL,     48769193418LL,
+        48773223143LL,     49857383798LL,     66636162014LL,     77665736074LL,     83090805289LL,     83094318191LL,
+        72229433084LL,     84296621012LL,     90212875615LL,     90213393111LL,     88462834091LL,     95246839325LL,
+        95289697930LL,     97508519400LL,     97535326015LL,     97544606551LL,    108898998567LL,    126969685523LL,
+       135953418554LL,    135965667049LL,    133046881317LL,    142995937619LL,    143068600280LL,    146312634717LL,
+       146313152213LL,    146313669710LL,    178286237268LL,    190967865611LL,    191012980551LL,    195195420056LL,
+       195200569012LL,    195203266754LL,    244168481067LL,    244168998563LL,    244169516059LL,    293106824087LL
 };
 
 #endif /* CARP_FABER_KRAHN_RUNTIME_H */
